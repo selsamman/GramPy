@@ -2,7 +2,7 @@
 
 ## Identity
 
-The accepted picture-decoding baseline was approved on 2026-08-09 in commit
+The underlying picture-decoder configuration was approved on 2026-08-09 in commit
 `68b03b48bb3d511c1ae56e7eb64e3d80a21ab467`.
 
 | Dimension | Accepted value |
@@ -14,6 +14,15 @@ The accepted picture-decoding baseline was approved on 2026-08-09 in commit
 | Picture boundary estimator | `unified_grid` |
 | Persistent-tone policy | `measure` |
 | Reference decoder | pinned fldigi 4.2.13 Pi build |
+
+The November 30, 2026 baseline also includes picture-only audio stutter
+recovery. The decoder scans for short modem-tone energy drops during sample
+inspection and adjusts picture timing after local raster evidence agrees with
+the measured post-picture flush. Text decoding uses the prior symbol clock
+and receiver. The integrated checkout reproduced the qualified raster hashes
+and matched the preceding decoder's scored text on all four broadcasts.
+[Accepted scorecard](../../tests/fixtures/broadcast-baseline.json) ·
+[Qualification record](../provenance/changes/20261128-audio-stutter-recovery/README.md)
 
 ## Acceptance evidence
 

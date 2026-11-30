@@ -50,6 +50,22 @@ class BroadcastGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uncomputable picture score"):
             regression.metrics(invalid_score)
 
+    def test_picture_mae_reports_every_increase_and_fails_above_one_percent(self):
+        baseline = {"picture_1_raw_mae": 100, "picture_1_aligned_mae": 100,
+                    "picture_2_raw_mae": 0, "picture_2_aligned_mae": 10,
+                    "picture_3_raw_mae": 10}
+        current = {"picture_1_raw_mae": 101, "picture_1_aligned_mae": 101.01,
+                   "picture_2_raw_mae": 0.001, "picture_2_aligned_mae": 9.9,
+                   "picture_3_raw_mae": 10.0000000001}
+        increases = []
+        failures = regression.compare(current, baseline, mae_increases=increases)
+        self.assertEqual(len(failures), 2)
+        self.assertEqual({entry["metric"]: entry["gate_failed"] for entry in increases}, {
+            "picture_1_raw_mae": False, "picture_1_aligned_mae": True,
+            "picture_2_raw_mae": True, "picture_3_raw_mae": False,
+        })
+        self.assertIsNone(increases[2]["relative_increase"])
+
     def test_missing_corpus_fails_before_any_decode_and_writes_failed_report(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -90,11 +106,15 @@ class BroadcastGateTests(unittest.TestCase):
                 policy_path = root / "policy.json"
                 policy_path.write_text(json.dumps(policy))
                 score = {"decoder": "radiogram-direct-iq", "text": {"character_error_rate": .2 if degraded else .1,
-                         "reference_coverage": .9}, "picture_summary": {"detected": 1, "pixel_scored": 0},
+                         "reference_coverage": .9}, "picture_summary": {"detected": 1, "pixel_scored": 1},
                          "pictures": [{"order": 1, "event_status": "detected", "completion_status": "complete",
-                                       "decoded_artifact": str(image), "pixel_score": {"status": "not_scored_missing_truth"}}]}
+                                       "decoded_artifact": str(image), "pixel_score": {
+                                           "status": "scored", "algorithm": "test", "aligned_mean_absolute_error_255": 10,
+                                           "raw_raster": {"whole_raster": {"mean_absolute_error_255": 10.05}},
+                                       }}]}
                 bounds = regression.metrics(score)
                 bounds["text_cer"] = .1
+                bounds["picture_1_raw_mae"] = 10
                 baseline_path = root / "baseline.json"
                 baseline_path.write_text(json.dumps({"schema": "grampy-broadcast-baseline.v1", "policy": policy,
                     "inputs": {}, "scores": {"test": {"grampy": bounds, "fldigi": bounds}},
@@ -115,3 +135,7 @@ class BroadcastGateTests(unittest.TestCase):
                 self.assertFalse(report["passed"])
                 self.assertEqual(report["automated_passed"], not degraded)
                 self.assertTrue(report["human_review_required"])
+                self.assertEqual(report["picture_mae_regression_fraction"], .01)
+                self.assertEqual({(row["transmission"], row["decoder"], row["gate_failed"])
+                                  for row in report["picture_mae_increases"]},
+                                 {("test", "grampy", False), ("test", "fldigi", False)})

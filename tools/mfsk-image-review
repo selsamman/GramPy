@@ -55,6 +55,26 @@ def decoded_source(item: dict, corpus: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def mae_increase_table(report: dict) -> str:
+    if "picture_mae_increases" not in report:
+        return ""
+    allowance = report["picture_mae_regression_fraction"]
+    heading = f"<h3>Picture MAE increases (gate allowance {allowance:.0%})</h3>"
+    if not report["picture_mae_increases"]:
+        return heading + "<p>No increases recorded.</p>"
+    rows = []
+    for item in report["picture_mae_increases"]:
+        relative = item["relative_increase"]
+        change = "Zero baseline" if relative is None else f"+{relative:.4%}"
+        result = "Fails gate" if item["gate_failed"] else "Within allowance"
+        values = (item["transmission"], item["decoder"], item["metric"],
+                  item["baseline"], item["current"], item["limit"], change, result)
+        rows.append("<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in values) + "</tr>")
+    return (heading + "<table><tr><th>Broadcast</th><th>Decoder</th><th>Metric</th><th>Baseline</th>"
+            "<th>Current</th><th>Limit</th><th>Increase</th><th>Result</th></tr>"
+            + "".join(rows) + "</table>")
+
+
 def candidate_specs(values: list[str]) -> list[tuple[str, Path]]:
     result = []
     for value in values:
@@ -332,7 +352,7 @@ def main() -> int:
         rows.append(f'<section><h2>{verdict}</h2><ul>{failures}</ul><p>Each decoder is scored against the retained reviewed truth. '
                     'The regression limits preserve the accepted GramPy baseline; fldigi is a comparison reference.</p>'
                     '<table><tr><th>Broadcast</th><th>Metric</th><th>GramPy</th><th>fldigi</th></tr>'
-                    + ''.join(comparison_rows) + '</table></section>')
+                    + ''.join(comparison_rows) + '</table>' + mae_increase_table(regression) + '</section>')
     scorecard = final_scorecard(args)
     manifest = {
         "schema": "grampy-image-review.v1",

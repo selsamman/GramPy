@@ -35,15 +35,25 @@ one-off Pi command files in the change's work directory; do not call `ssh`
 directly. Command files are useful for reproducibility and
 checkpointing, but are not required merely to combine commands.
 
+### Waiting for a managed command
+
+Start long-running managed commands with `exec_command` and
+`yield_time_ms: 30000`. If it returns a terminal session ID, wait for
+completion on that same session with `write_stdin`, an empty `chars` value
+and a bounded wait of up to 60 seconds. When the task depends on the result,
+continue waiting through completion. Use the session wait instead of short
+status checks, repeated log reads or restarting the wrapper. If the terminal
+session is unavailable, recover the result from the managed state directory.
+
 Managed state is stored in `.local/agent-runs/<session-id>/`:
 
 - `running.md` means the command is active;
 - `result.md` is the authoritative completion record;
 - `run.log` contains command output for later diagnosis.
 
-Only one managed command may be active per session. Do not poll merely because
-one is active. When `result.md` is available, incorporate it into the task
-outcome, then remove that completed session directory. Never remove it while
+Only one managed command may be active per session. When `result.md` is
+available, incorporate it into the task outcome, then remove that completed
+session directory. Never remove it while
 `running.md` exists. A delayed best-effort notification is attempted only if
 the completed directory remains; notification success is independent of
 command exit status.

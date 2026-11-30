@@ -19,6 +19,7 @@ import jsonschema
 import numpy as np
 
 from .acquisition import acquire_modes
+from .stutter import EnergyMonitor, Recovery
 from .sigmf import SigmfRecording, inspect_samples
 from .picture_decode import (
     PictureDecode,
@@ -149,7 +150,12 @@ def run_reference_pipeline(
     hashes = recording.hashes()
     finish_stage("input_hashing", stage_start)
     stage_start = time.perf_counter()
-    sample_summary = inspect_samples(recording, config.block_samples)
+    monitor = EnergyMonitor(recording.sample_rate, recording.requested_start, config.center_hz or 1500)
+    sample_summary = inspect_samples(recording, config.block_samples, monitor)
+    monitor.finish_interval()
+    recovery = Recovery(monitor.warnings, monitor.total)
+    if monitor.warnings:
+        recording = replace(recording, recovery=recovery)
     finish_stage("sample_inspection", stage_start)
     stage_start = time.perf_counter()
     acquisition = acquire_modes(recording)
@@ -247,6 +253,7 @@ def run_reference_pipeline(
             else:
                 picture_decode = decode_pictures(
                     samples,
+                    recovery=getattr(recording, "recovery", None),
                     input_start=recording.requested_start,
                     sample_rate=recording.sample_rate,
                     mode=config.mode,
@@ -544,6 +551,9 @@ def run_reference_pipeline(
             "peak_rss_bytes": _peak_rss_bytes(),
         },
     }
+    manifest["diagnostics"]["audio_stutter"] = recovery.report()
+    manifest["diagnostics"]["bytes_read"] += recovery.extra_samples * recording.bytes_per_sample
+    manifest["diagnostics"]["repeated_input_sample_reads"] += recovery.extra_samples
     validate_manifest(manifest)
     finish_stage("manifest_assembly_validation", stage_start)
     manifest["diagnostics"]["stage_wall_seconds"] = stage_wall_seconds
@@ -1687,6 +1697,7 @@ def _decode_bounded_pictures(
         )
         decoded = decode_pictures(
             bounded_samples,
+            recovery=getattr(recording, "recovery", None),
             input_start=read_start,
             sample_rate=recording.sample_rate,
             mode=mode,

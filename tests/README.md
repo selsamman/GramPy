@@ -107,6 +107,12 @@ The received tier requires its selected corpus inputs and the
 The unit tier explicitly excludes those methods. The repository does
 not select or automatically fetch a corpus.
 
+The picture stutter checks in `test_audio_stutter.py` use independently
+generated unit signals and two installed WRMI broadcasts in the received tier.
+The received checks use July 22 program 458 picture 7 and July 29 program 459
+picture 10. Their IQ and metadata hashes are pinned in the
+[broadcast scorecard](fixtures/broadcast-baseline.json).
+
 The 2026-09-23 stored-manifest compatibility case required by the received tier is
 `wrmi-20260923-15770000-full-broadcast`. Its canonical CF32 IQ and appliance
 capture records live under `received-corpus/sources/wrmi-20260923T133007Z-15770000/`.

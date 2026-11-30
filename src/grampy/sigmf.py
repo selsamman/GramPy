@@ -9,6 +9,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
+from .stutter import EnergyMonitor, Recovery
 from .coordinates import SampleMap
 
 
@@ -35,6 +36,8 @@ class SigmfRecording:
     requested_stop: int
     warnings: tuple[dict[str, str], ...]
     ancestry: tuple[dict[str, Any], ...]
+
+    recovery: Recovery | None = None
 
     @classmethod
     def open(
@@ -175,12 +178,14 @@ class SigmfRecording:
 
 
 def inspect_samples(
-    recording: SigmfRecording, block_samples: int
+    recording: SigmfRecording, block_samples: int, monitor: EnergyMonitor | None = None
 ) -> dict[str, int | float]:
     clipping_count = 0
     nonfinite_count = 0
     peak_magnitude = 0.0
     for _, samples in recording.iter_complex64(block_samples):
+        if monitor is not None:
+            monitor.push(samples)
         finite = np.isfinite(samples.real) & np.isfinite(samples.imag)
         nonfinite_count += int((~finite).sum())
         if finite.any():

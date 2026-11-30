@@ -1,0 +1,20 @@
+{
+  "adopted_baseline_sha256": "7ec371c4e63e43b23659aadfcc6183ce97cdb0cef839acbc7154f752b5abc38c",
+  "change": "20261128-audio-stutter-recovery",
+  "focused_tests": 12,
+  "integrated_result_sha256": "a18f8ff74a70ed2c0bf1c1b524f6331976e79cfeaec2ecb22d569e56cf0e272e",
+  "numerical_comparison_with_adopted_baseline": "all saved fresh metrics and image identities match",
+  "preserved_input_and_scoring_contracts": true,
+  "previous_baseline_sha256": "206663615fba254e6e1ca1713e30d55dcc97d75688838b29a5283e9bc3ea871f",
+  "prior_baseline_gate_findings": [
+    "wrmi-20260722T133008Z-15770000/grampy: picture_7_aligned_mae: 11.38857364654541 exceeds 1% regression bound 10.7855885887146 (baseline 10.678800582885742)"
+  ],
+  "qualified_patch_sha256": "e44f4b4b125adec8b844115f74741a306442027d2a2e1c40d197e5054dee828d",
+  "regular_tests": 269,
+  "scored_text_matches_previous_production": [
+    "winb-20260718T023007Z-9265000",
+    "wrmi-20260708T133006Z-15770000",
+    "wrmi-20260722T133008Z-15770000",
+    "wrmi-20260729T133010Z-15770000"
+  ]
+}

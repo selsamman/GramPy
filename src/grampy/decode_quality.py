@@ -131,13 +131,14 @@ def add_decode_confidence(
                 })
                 continue
             with np.load(path, allow_pickle=False) as data:
+                measured_starts = data.get("component_input_starts")
                 component_start = float(data["input_start"][0])
                 component_step = float(data["input_samples_per_component"][0])
                 clipped = np.asarray(data["clipped"], dtype=bool)
                 values = np.asarray(data["value"], dtype=np.uint8)
             if not math.isfinite(component_step) or component_step <= 0:
                 raise ValueError(f"invalid component clock for {item['id']}")
-            positions = component_start + np.arange(len(clipped)) * component_step
+            positions = measured_starts if measured_starts is not None else component_start + np.arange(len(clipped)) * component_step
         if len(values) != len(clipped) or len(positions) != len(clipped):
             raise ValueError(f"component evidence lengths disagree for {item['id']}")
         rough = _picture_roughness(values, picture)

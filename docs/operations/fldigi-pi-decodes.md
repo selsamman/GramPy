@@ -30,13 +30,14 @@ run; a system `fldigi` can be an older version. The `current` adapter may also
 change with a Radiogram deployment, so record its path and hash in durable
 qualification evidence.
 
-## Run a known RxID decode
+## Decode a staged WAV with RxID
 
-Create a run-specific command file such as
-`.local/wip/CHANGE-ID/pi-fldigi-decode-command.sh` with the following contents. This example
-replays an existing Pi-side mode-change recording; replace the input and
-expected text for another test. Keep new output separate from the archived
-reference directories.
+Stage the WAV you want to decode on the Pi. Create a run-specific command file
+such as `.local/wip/CHANGE-ID/pi-fldigi-decode-command.sh` and set `input` to
+the staged file's absolute path. This example starts fldigi in MFSK32 with RxID
+enabled so it can follow mode announcements in the recording. For a smoke test,
+choose a recording with independently known text or mode changes to verify.
+Keep new output separate from the archived reference directories.
 
 ```sh
 #!/bin/sh
@@ -44,8 +45,7 @@ set -eu
 
 build=/opt/radiogram/reference/session10d/builds/fldigi-4.2.13-pi3-aarch64
 adapter=/opt/radiogram/current/tools/fldigi-decode-wav
-input=/var/lib/radiogram/rsid-debug/wrmi-425-475.wav
-work=$(mktemp -d /tmp/grampy-fldigi-decode.XXXXXX)
+input=/absolute/path/to/staged-input.wav
 export PATH="$build/install/bin:$PATH"
 
 test -s "$input"
@@ -55,6 +55,7 @@ test "$(sha256sum "$build/install/bin/fldigi" | cut -d ' ' -f 1)" = \
     dd30f86caae1edb5d2998acedb47a3a7b348b727bf6303af1e2f822f549966f3
 sha256sum "$input" "$adapter"
 
+work=$(mktemp -d /tmp/grampy-fldigi-decode.XXXXXX)
 "$adapter" --input "$input" --output "$work/decode.tar" \
     --mode MFSK32 --rxid on --afc off --audio-frequency-hz 1500 \
     --debug-bundle full --nice 0 --post-playback-sec 15 \
@@ -66,19 +67,18 @@ printf 'decode_archive=%s\n' "$work/decode.tar"
 ```
 
 From the repository on the Mac, run
-`tools/pi-remote.sh .local/wip/CHANGE-ID/pi-fldigi-decode-command.sh` on a network-capable
-execution surface. Pi commands, tests, and experiments must use the managed
-wrapper; do not call SSH directly. One managed command may be active per
-session. Its `.local/agent-runs/<session-id>/result.md` is the authoritative
-exit record and `run.log` contains the command output. After incorporating a
-completed result, remove only that completed session directory; never remove
-one while `running.md` exists.
+`tools/pi-remote.sh .local/wip/CHANGE-ID/pi-fldigi-decode-command.sh` on a
+network-capable execution surface. Follow the
+[managed execution instructions](../../AGENTS.md#managed-execution) to wait on
+the terminal session and consume its `result.md`. Use `run.log` to diagnose
+the command output.
 
 The archive contains `decoded.txt`, `metadata.json`, and, with
-`--debug-bundle full`, `fldigi/control.log` and other diagnostics. For the
-known example, require `control_exit_status: 0` and `rxid: "on"`; compare the
-decoded text with independently supplied external expected content. Inspect the control log for RPC or
-mode-change failures; exit status alone is not a reception pass. Record input,
+`--debug-bundle full`, `fldigi/control.log` and other diagnostics. For an
+RxID smoke test, require `control_exit_status: 0` and `rxid: "on"`. Compare the
+decoded text and mode changes with the expectations for the selected recording.
+Inspect the control log for RPC or mode-change failures. Successful reception
+requires both the expected output and a successful exit. Record input,
 adapter, binary, archive hashes, configuration, decoded text/images, and any
 discrepancy. `/tmp` output is temporary: move or regenerate evidence into an
 approved durable location before relying on it for qualification.

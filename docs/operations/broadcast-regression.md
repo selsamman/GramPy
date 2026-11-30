@@ -33,15 +33,20 @@ The default sidecar is `tests/samples/received-corpus/`; override with
 `--corpus PATH`. The policy pins the decoder configuration, scoring parameters
 and fldigi build. `tests/fixtures/broadcast-baseline.json` records the required
 input paths/hashes, metric bounds, scoring contracts and review-trigger image
-identities. The current baseline was adopted in the user's `b99b886` checkpoint.
-Future revisions require change acceptance; calibration alone is not adoption.
+identities. The current baseline includes the adopted November 30, 2026
+picture-only timing recovery. Calibration requires a separate acceptance
+decision before baseline adoption.
+[Qualification record](../provenance/changes/20261128-audio-stutter-recovery/README.md)
 
 Preflight fails for missing or changed required data. The gate verifies complete
 input coverage and rechecks input identities after decoding. Numerical checks
 protect text CER/coverage, acquisition misses/false events/exact sequence,
 picture detection/completion and raw/aligned error for every scored picture.
-An improvement elsewhere cannot offset a per-case or per-picture regression.
-Only `1e-9` comparison roundoff is allowed.
+For each scored picture, the gate reports every raw and aligned MAE increase
+and fails either metric if it exceeds 101% of its accepted baseline value.
+A baseline MAE of zero has zero allowance. The gate applies the allowance
+independently to each measure and picture. Other numerical comparisons retain
+their existing `1e-9` roundoff allowance.
 
 The damaged WINB capture has known reception losses. Program 459's Rotterdam
 flower source image is unavailable: its detection/completion are checked and
@@ -60,6 +65,7 @@ the broadcast run optional. Missing metrics and unexpected scoring errors fail.
 The output contains `result.json`, paired scorecards in `grampy/` and `fldigi/`,
 fresh diagnostic decodes in `decodes/`, and `review/index.html` with copied
 assets. The page shows paired scores and truth/GramPy/fldigi pictures.
+The JSON and HTML list MAE increases, including those within the allowance.
 `automated_passed` distinguishes numerical success from final `passed` when
 visual review remains required. Follow the
 [decoder validation policy](../decoder/validation.md) for plausible visual

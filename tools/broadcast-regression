@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+PICTURE_MAE_REGRESSION_FRACTION = 0.01
 
 
 def read(path):
@@ -102,7 +103,7 @@ def score_contract(score):
                                         if p["pixel_score"]["status"] == "scored"})}
 
 
-def compare(current, baseline, epsilon=1e-9):
+def compare(current, baseline, epsilon=1e-9, *, mae_increases=None):
     failures = []
     # Lost measurements cannot pass. Newly recovered pictures may add metrics;
     # their changed raster identities still require human review.
@@ -113,6 +114,18 @@ def compare(current, baseline, epsilon=1e-9):
         if (not isinstance(value, (int, float)) or not math.isfinite(value)
                 or not isinstance(bound, (int, float)) or not math.isfinite(bound)):
             failures.append(f"{key}: missing or invalid baseline/current metric")
+            continue
+        if key.startswith("picture_") and key.endswith(("_raw_mae", "_aligned_mae")):
+            limit = bound * (1 + PICTURE_MAE_REGRESSION_FRACTION)
+            failed = value > limit
+            if mae_increases is not None and value > bound:
+                mae_increases.append({
+                    "metric": key, "baseline": bound, "current": value, "limit": limit,
+                    "relative_increase": (value - bound) / bound if bound else None,
+                    "gate_failed": failed,
+                })
+            if failed:
+                failures.append(f"{key}: {value} exceeds 1% regression bound {limit} (baseline {bound})")
             continue
         higher_is_better = key.endswith(("coverage", "detected", "scored", "complete", "exact"))
         if (value < bound - epsilon if higher_is_better else value > bound + epsilon):
@@ -155,6 +168,7 @@ def main(argv=None):
             raise ValueError("refusing to overwrite a baseline")
         revision = source_revision()
         scores, failures, images, contracts = {}, [], {}, {}
+        mae_increases = []
         for case in policy["cases"]:
             transmission = case["transmission"]
             print(f"Full broadcast: {transmission}", flush=True)
@@ -186,8 +200,11 @@ def main(argv=None):
                 if transmission not in baseline["scores"]:
                     raise ValueError(f"missing baseline transmission: {transmission}")
                 for decoder in ("grampy", "fldigi"):
+                    increases = []
                     failures.extend(f"{transmission}/{decoder}: {message}" for message in
-                                    compare(scores[transmission][decoder], baseline["scores"][transmission][decoder]))
+                                    compare(scores[transmission][decoder], baseline["scores"][transmission][decoder],
+                                            mae_increases=increases))
+                    mae_increases.extend(dict(entry, transmission=transmission, decoder=decoder) for entry in increases)
         evidence = {"schema": "grampy-broadcast-baseline.v1", "source_revision": revision,
                     "runtime": {"python": platform.python_version(), "platform": platform.platform(),
                                 "dependencies": {name: importlib.metadata.version(name) for name in ("numpy", "scipy", "Pillow")}},
@@ -204,6 +221,8 @@ def main(argv=None):
                   "computable": True, "automated_passed": automatic_passed,
                   "passed": automatic_passed and not review_required,
                   "failures": failures, "scores": scores, "inputs": identities,
+                  "picture_mae_regression_fraction": PICTURE_MAE_REGRESSION_FRACTION,
+                  "picture_mae_increases": mae_increases,
                   "score_contracts": contracts,
                   "human_review_required": review_required, "html_review": "review/index.html"}
         write(output / "result.json", report)

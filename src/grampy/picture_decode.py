@@ -15,6 +15,7 @@ import zlib
 import numpy as np
 from scipy import signal
 
+from .stutter import index_steps, picture_steps
 from .tracking import ClockTrack, FrequencyTrack
 from .text_decode import _tone_crossover
 from .wire import picture_flush_tones
@@ -43,6 +44,7 @@ class ComponentClock:
     phase_offset_samples: float = 0.0
     uncertainty_samples: float = 0.0
     source: str = "nominal_header_speed"
+    steps: tuple[tuple[int, int], ...] = ()
 
     @property
     def tracked_samples_per_component(self) -> float:
@@ -53,16 +55,20 @@ class ComponentClock:
             self.epoch_input_sample
             + self.phase_offset_samples
             + component * self.tracked_samples_per_component
+            + (sum(lag for first,lag in self.steps if first <= component) if self.steps else 0)
         )
 
     def interval(self, component: int) -> tuple[int, int]:
         start = int(round(self.boundary(component)))
         stop = int(round(self.boundary(component + 1)))
+        if self.steps:
+            stop -= sum(lag for first,lag in self.steps if first == component+1)
         return start, max(start + 1, stop)
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "kind": "affine_fractional_component_clock",
+            **({"timing_steps": self.steps} if self.steps else {}),
+            "kind": "affine_fractional_component_clock_with_timing_steps" if self.steps else "affine_fractional_component_clock",
             "epoch_input_sample": self.epoch_input_sample,
             "nominal_samples_per_component": self.samples_per_component,
             "tracked_samples_per_component": self.tracked_samples_per_component,
@@ -195,6 +201,7 @@ def decode_pictures(
     component_window: str = "center_crop",
     filter_profile: str = "current_wide",
     boundary_estimator: str = "unified_grid",
+    recovery=None,
     component_source: PictureSampleSource | None = None,
     range_config: PictureRangeConfig | None = None,
     cancelled: Callable[[], bool] | None = None,
@@ -454,7 +461,15 @@ def decode_pictures(
                 "status": "not_separately_qualified",
                 "operative": False,
             }
+        steps = ()
+        if recovery is not None:
+            source_reader = component_source.reader if component_source else lambda a,b: samples[a-input_start:b-input_start]
+            bounds = (component_source.input_start,component_source.input_stop) if component_source else (input_start,input_start+len(samples))
+            steps = picture_steps(recovery,source_reader,bounds,input_start+raster_start_fractional,
+                                  component_count,descriptor["width"],descriptor["color"],component_samples_nominal,
+                                  sample_rate,center_hz,mode,orientation=="reverse",component_source is not None)
         component_clock = ComponentClock(
+            steps=index_steps(input_start+raster_start_fractional,component_samples_nominal,steps),
             epoch_input_sample=raster_start_fractional,
             samples_per_component=component_samples_nominal,
             rate_error_ppm=component_rate_error_ppm,
@@ -487,6 +502,7 @@ def decode_pictures(
             )
         else:
             absolute_clock = ComponentClock(
+                steps=component_clock.steps,
                 epoch_input_sample=input_start + component_clock.epoch_input_sample,
                 samples_per_component=component_clock.samples_per_component,
                 rate_error_ppm=component_clock.rate_error_ppm,
@@ -557,6 +573,9 @@ def decode_pictures(
         values = np.clip(np.rint(unclipped), 0, 255).astype(np.uint8)
         clipped = (unclipped < 0.0) | (unclipped > 255.0)
         damaged = quality > max(20.0, bandwidth / 16.0)
+        if steps:
+            for a,b,_ in steps:
+                damaged |= np.array([input_start+i <= b and a <= input_start+j for i,j in component_intervals])
         clipped_component_count += int(np.count_nonzero(clipped))
         damaged_component_count += int(np.count_nonzero(clipped | damaged))
         raster = _assemble_raster(
@@ -632,6 +651,7 @@ def decode_pictures(
                 input_samples_per_component=np.asarray(
                     [component_clock.tracked_samples_per_component], dtype=np.float64
                 ),
+                **({"component_input_starts": np.array([input_start+i for i,_ in component_intervals],dtype=np.int64)} if steps else {}),
                 damage=(clipped | damaged),
             )
             evidence_bytes = evidence_path.stat().st_size
@@ -652,6 +672,7 @@ def decode_pictures(
                         "unstable_frequency": "bool",
                         "input_start": "int64[1]",
                         "input_samples_per_component": "float64[1]",
+                        **({"component_input_starts": "int64"} if steps else {}),
                         "damage": "bool",
                     },
                 }
@@ -921,6 +942,7 @@ def decode_picture_component_ranges(
                 ]
                 read_interval = (read_start, read_stop)
         local_clock = ComponentClock(
+            steps=tuple((i-item.first_component,d) for i,d in job.component_clock.steps if item.first_component < i < item.stop_component),
             epoch_input_sample=(
                 job.component_clock.boundary(item.first_component) - output_start
             ),
@@ -2015,7 +2037,7 @@ def _fractional_component_frequencies(
 ) -> tuple[np.ndarray, np.ndarray, list[tuple[int, int]]]:
     """Measure components on rounded affine boundaries without clock drift."""
     intervals = [component_clock.interval(index) for index in range(count)]
-    if intervals and len({stop - start for start, stop in intervals}) == 1:
+    if intervals and not component_clock.steps and len({stop - start for start, stop in intervals}) == 1:
         width = intervals[0][1] - intervals[0][0]
         estimates, quality = _component_frequencies(
             samples,

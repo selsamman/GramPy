@@ -6,17 +6,19 @@ repository virtual environment. The wrapper scripts select `.venv` and the
 `src/` tree automatically; Python modules run directly should use the
 environment shown in the root [README](../README.md).
 
-For long-running work, use the managed Mac wrapper described in
-[AGENTS.md](../AGENTS.md). Put a changing local batch under the change's
-`.local/wip/<change-id>/` directory, then run:
+Use the managed Mac or Pi wrapper for long-running work. Put one-off command
+files under the change's `.local/wip/<change-id>/` directory.
 
 ```sh
 tools/mac-local.sh .local/wip/CHANGE-ID/mac-command.sh
+tools/pi-remote.sh .local/wip/CHANGE-ID/pi-command.sh
 ```
 
-The wrapper records status and output under `.local/agent-runs/`. Consume
-`result.md` after completion and remove only that completed run directory; do
-not poll an active run.
+If a wrapper returns a terminal session ID, wait for completion on that
+session. The wrapper records status and output under `.local/agent-runs/`.
+Consume `result.md` after completion and remove only that completed run
+directory. See the [managed execution instructions](../AGENTS.md#managed-execution)
+for terminal wait settings and recovery.
 
 Keep generated outputs in the same owned work directory and machine-private
 configuration outside it. Follow the
