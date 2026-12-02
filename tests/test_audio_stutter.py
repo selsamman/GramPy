@@ -17,7 +17,7 @@ from grampy.picture_decode import (
     ComponentClock, PictureJob, PictureRangeConfig, PictureSampleSource,
     _fractional_component_frequencies, decode_picture_component_ranges,
 )
-from grampy.stutter import EnergyMonitor, Recovery, index_steps, picture_steps
+from grampy.stutter import EnergyMonitor, Recovery, color_plane_step, index_steps, picture_steps, sustained_dip_depth
 from grampy.sigmf import SigmfRecording, inspect_samples
 from grampy.text_encode import StatefulTextToneEncoder
 from grampy.mfsk_segment_encode import _flush_tones
@@ -50,6 +50,76 @@ def raster_input(mode, color):
 
 
 class AudioStutterTests(unittest.TestCase):
+    def test_partial_picture_step_needs_a_shift_on_both_sidebands_and_late_flush(self):
+        iq, truth = raster_input("MFSK64", True)
+        epoch, component = 1600, 16
+        width = truth.shape[-1]
+        end = epoch + truth.size * component
+        at = epoch + (25 * 3 * width + width // 2) * component
+        lag, remainder = 77, 151
+        dip = np.zeros(lag, "c8")
+        late = np.r_[iq[:end], iq[end - remainder:end], iq[end:]]
+        shifted = np.r_[late[:at], dip, late[at:]]
+        muted = late.copy()
+        muted[at:at + lag] = dip
+        early_flush = np.r_[iq[:at], dip, iq[at:end - lag], iq[end:]]
+
+        for name, samples in (
+            ("dual sideband shift", shifted.real.astype("c8")),
+            ("mute only", muted.real.astype("c8")),
+            ("one sideband", shifted),
+            ("on-time flush", early_flush.real.astype("c8")),
+        ):
+            with self.subTest(name=name):
+                recovery = Recovery([(0, at, at + lag, 20)], 1)
+                steps = picture_steps(recovery, lambda a, b: samples[a:b], (0, len(samples)),
+                                      epoch, truth.size, width, True, component, RATE,
+                                      1500, "MFSK64", False, False)
+                if name == "dual sideband shift":
+                    self.assertEqual(len(steps), 1, recovery.report())
+                    self.assertAlmostEqual(steps[0][2], lag, delta=3)
+                    note = recovery.evidence[0]["partial_confirmation"]
+                    self.assertAlmostEqual(note["unexplained_flush_samples"], remainder, delta=3)
+                else:
+                    self.assertFalse(steps, recovery.report())
+
+    def test_warning_rank_favors_sustained_low_power_over_an_isolated_trough(self):
+        monitor = EnergyMonitor(RATE)
+        hop = monitor.hop
+        samples = np.exp(2j * np.pi * 1500 * np.arange(200 * hop) / RATE).astype("c8")
+        samples[65 * hop:74 * hop] *= .4
+        samples[69 * hop:70 * hop] = 0
+        samples[124 * hop:132 * hop] *= .08
+        measure = lambda a, b: sustained_dip_depth(
+            lambda lo, hi: samples[lo:hi], (a * hop, b * hop), monitor, (0, len(samples)))
+        self.assertLess(measure(124, 132), measure(65, 74))
+
+    def test_color_plane_confirmation_needs_a_persistent_shift_at_the_warning(self):
+        width, height, component = 144, 40, 16
+        epoch = 1600
+        planes = np.tile(np.array([80., 176., 80.]), (height, 1))
+        raster = np.repeat(planes.ravel(), width * component)
+        frequency = 1500 + (np.r_[np.full(epoch, 80.), raster, np.full(1000, 80.)] - 128) * 937.5 / 256
+        iq = np.exp(2j * np.pi * np.cumsum(frequency) / RATE).astype("c8")
+        at = epoch + (18 * 3 * width + width // 2) * component
+        lag = 115
+        shifted = np.r_[iq[:at], np.zeros(lag, "c8"), iq[at:]]
+        muted = iq.copy()
+        muted[at:at+lag] = 0
+        count = width * height * 3
+
+        def detect(samples, start=at):
+            return color_plane_step(lambda a,b: samples[a:b], (start, start+lag), epoch, width,
+                                    count, component, RATE, 1500, lag, (0, len(samples)))
+
+        evidence = detect(shifted.real.astype("c8"))
+        self.assertIsNotNone(evidence)
+        self.assertIn(evidence["plane"], (1, 2))
+        np.testing.assert_allclose(evidence["sideband_delays"], lag, atol=5)
+        self.assertIsNone(detect(muted.real.astype("c8")))
+        self.assertIsNone(detect(shifted.real.astype("c8"), at+4*width*3*component))
+        self.assertIsNone(detect(shifted))
+
     def test_color_and_grayscale_raster_steps_and_damage_controls(self):
         for mode,color in [('MFSK32',False),('MFSK64',True)]:
             iq,truth = raster_input(mode,color)
