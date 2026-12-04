@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import resource
 import tempfile
 import time
 from typing import Any
@@ -1994,5 +1993,13 @@ def _dependency_versions() -> dict[str, str]:
 
 
 def _peak_rss_bytes() -> int:
+    system = platform.system()
+    if system == "Windows":
+        import psutil
+
+        return psutil.Process().memory_info().peak_wset
+
+    import resource
+
     value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(value if platform.system() == "Darwin" else value * 1024)
+    return int(value if system == "Darwin" else value * 1024)

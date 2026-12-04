@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -217,9 +218,13 @@ class CorpusTransferTests(unittest.TestCase):
             archive = self.make_archive(directory)
             root = directory / "samples" / "received-corpus"
             project = Path(__file__).resolve().parents[1]
+            command = (
+                [sys.executable, "-m", "grampy.corpus_setup"]
+                if sys.platform == "win32" else [project / "tools" / "fetch-corpus"]
+            )
             result = subprocess.run(
                 [
-                    project / "tools" / "fetch-corpus",
+                    *command,
                     "--received-only",
                     "--url", archive.as_uri(),
                     "--sha256", self.digest(archive),

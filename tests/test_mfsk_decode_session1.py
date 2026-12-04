@@ -5,14 +5,16 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import jsonschema
 import numpy as np
 
 from grampy.coordinates import SampleMap
-from grampy.pipeline import DecodeConfig, run_reference_pipeline
+from grampy.pipeline import DecodeConfig, _peak_rss_bytes, run_reference_pipeline
 from grampy.resources import load_json
 from grampy.sigmf import InputError, SigmfRecording
 from grampy.wire import (
@@ -111,12 +113,24 @@ class WirePrimitiveTests(unittest.TestCase):
 
 
 class SigmfHarnessTests(unittest.TestCase):
+    def test_windows_memory_reports_the_peak_working_set_in_bytes(self) -> None:
+        psutil = Mock()
+        psutil.Process.return_value.memory_info.return_value = Mock(
+            rss=32_000_000, peak_wset=64_000_000
+        )
+        with (
+            patch("grampy.pipeline.platform.system", return_value="Windows"),
+            patch.dict("sys.modules", {"psutil": psutil, "resource": None}),
+        ):
+            self.assertEqual(_peak_rss_bytes(), 64_000_000)
+
     def test_cli_emits_schema_valid_atomic_manifest_without_intermediates(self) -> None:
         with Fixture("ci16_le", 32) as fixture:
             output = fixture.root / "result.json"
+            command = [sys.executable, "-m", "grampy.cli"] if sys.platform == "win32" else [str(TOOL)]
             completed = subprocess.run(
                 [
-                    str(TOOL),
+                    *command,
                     "--in-meta",
                     str(fixture.meta),
                     "--in-data",
