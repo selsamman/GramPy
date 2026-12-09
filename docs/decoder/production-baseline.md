@@ -8,6 +8,8 @@ The underlying picture-decoder configuration was approved on 2026-08-09 in commi
 | Dimension | Accepted value |
 |---|---|
 | Pipeline organization | `supported_hybrid` |
+| Text evidence | `soft_sum`, automatic AM carrier with single-side fallback |
+| Text tone workers | `2` |
 | Picture filter | `response_matched` |
 | Picture estimator | `bounded_correlation` |
 | Component window | `full_hann` |
@@ -15,14 +17,23 @@ The underlying picture-decoder configuration was approved on 2026-08-09 in commi
 | Persistent-tone policy | `measure` |
 | Reference decoder | pinned fldigi 4.2.13 Pi build |
 
-The November 30, 2026 baseline also includes picture-only audio stutter
+The November 30, 2026 change introduced picture-only audio stutter
 recovery. The decoder scans for short modem-tone energy drops during sample
 inspection and adjusts picture timing after local raster evidence agrees with
 the measured post-picture flush. Text decoding uses the prior symbol clock
 and receiver. The integrated checkout reproduced the qualified raster hashes
 and matched the preceding decoder's scored text on all four broadcasts.
+[Historical qualification](../provenance/changes/20261128-audio-stutter-recovery/README.md)
+
+On December 9, 2026, Sam accepted soft-sum text decoding with automatic AM
+carrier estimation/tracking and two tone workers as the production default.
+The decoder falls back to the earlier single-side path when carrier evidence
+or mirrored bandwidth is insufficient. The change applies to text, including
+picture headers; the picture component estimator and STX/EOT admission rules
+are unchanged. Better headers account for additional recovered pictures.
+Bracketing refinements and picture-sideband selection remain deferred.
 [Accepted scorecard](../../tests/fixtures/broadcast-baseline.json) ·
-[Qualification record](../provenance/changes/20261128-audio-stutter-recovery/README.md)
+[Text acceptance record](../provenance/changes/20261209-text-sideband-adoption/README.md)
 
 ## Acceptance evidence
 
@@ -40,6 +51,14 @@ this repository. They are evidence for this baseline, not normal bootstrap
 documentation.
 
 ## Use in future changes
+
+The December 9, 2026 [scoring revision](text-scoring.md) measures unframed text
+reference coverage, with extra output reviewed separately. It rescored this
+then-accepted single-sideband baseline and pinned fldigi output. That scoring
+migration did not adopt a sideband candidate. The subsequent accepted text
+candidate now supplies the production scorecard; the picture MAE allowance
+and acquisition requirements remain unchanged. Both decision identities and
+the earlier scoring migration are recorded in the committed scorecard.
 
 Treat this document as the meaning of “accepted production baseline” for
 decoder-quality work until a later accepted change replaces it. A candidate

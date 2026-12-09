@@ -11,7 +11,7 @@
     "decoder": {
       "type": "object", "additionalProperties": false,
       "required": ["version", "configuration"],
-      "properties": {"version": {"type": "string"}, "configuration": {"type": "object"}}
+      "properties": {"version": {"type": "string"}, "configuration": {"type": "object"}, "am_carrier_estimation": {"type": "object"}}
     },
     "input": {
       "type": "object", "additionalProperties": false,

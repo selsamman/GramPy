@@ -35,6 +35,12 @@ for segment in products.text_manifest["mode_segments"]:
             print(item["text"])
 ```
 
+AM IQ text decoding combines both sidebands by default, estimates the carrier
+automatically and uses two tone-measurement workers. When the AM evidence is
+insufficient, it falls back to single-sideband decoding. Existing picture
+processing and STX/EOT text admission remain unchanged. For the earlier text
+path, set `DecodeConfig(text_sideband_mode="single")`.
+
 ## Create an MFSK WAV
 
 The supported encoder interface is also in `grampy.api`. It writes one

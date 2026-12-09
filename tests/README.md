@@ -1,5 +1,20 @@
 # Tests
 
+Automatic AM carrier checks in `test_am_carrier.py` use independently authored
+AM modulation, noise, receiver offsets and interference. `test_carrier_track.py`
+checks drifting-carrier tone evidence, chunking and checkpoint identities.
+`test_sideband_pipeline.py` exercises automatic selection and single-sideband
+fallback through the public compact-product API. They do not embed received
+broadcast content. Complete broadcast qualification remains a separate gate.
+
+Text-scoring checks in `test_mfsk_accuracy.py` and `test_mfsk_accuracy_cli.py`
+use independently authored payloads to protect unframed recovery, missing
+markers, transport controls, surplus output, ordered matching and explicit
+legacy compatibility. `test_broadcast_regression.py` protects coverage gates,
+separate unmatched-output review, candidate settings, immutable inputs and
+rejection of unadopted calibration baselines. See the
+[scoring contract](../docs/decoder/text-scoring.md).
+
 Run from the repository root with the repository virtualenv and managed wrapper
 required by [AGENTS.md](../AGENTS.md). Use the change's
 `.local/wip/<change-id>/` directory for command files and temporary outputs.
@@ -33,6 +48,14 @@ The runner prints selected and explicitly excluded counts. Other-tier tests are
 not reported as passes or skips. A selected test that skips makes the run fail.
 Raw `unittest discover -s tests` is also a full-data run; its required-data tests
 fail when inputs are absent. Unit CI is not a decoder-quality acceptance gate.
+
+The unit-tier AM text sideband checks in `test_sideband_tones.py`,
+`test_sideband_stateful.py` and `test_sideband_pipeline.py` use independently
+authored tone vectors and generated AM IQ. They cover mirrored tone order,
+combined evidence, checkpoint/chunk behavior, serial/parallel agreement and
+public automatic decoding through a picture and resumed text. They require
+no received-corpus inputs. Received quality and runtime comparisons remain
+separate from these deterministic contracts.
 
 For the separate long-running quality acceptance, put this in a managed Mac batch:
 

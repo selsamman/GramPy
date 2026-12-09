@@ -335,7 +335,10 @@ def main() -> int:
                 # Per-picture errors appear with each image comparison below.
                 if name.startswith("picture_"):
                     continue
-                label = {"text_cer": "Text character error rate", "text_coverage": "Text reference coverage"}.get(
+                label = {"text_cer": "Text character error rate (diagnostic)",
+                         "text_coverage": "Text reference coverage (primary)",
+                         "text_insertions": "Extra text characters (alignment insertions)",
+                         "text_unmatched_output": "Unmatched output characters (insertions + substitutions)"}.get(
                     name, name.replace("_", " ").replace("mae", "mean absolute error (0–255)").capitalize()
                 )
                 values = []
@@ -349,7 +352,16 @@ def main() -> int:
                     f'<td>{values[0]}</td><td>{values[1]}</td></tr>'
                 )
         failures = ''.join(f'<li>{html.escape(message)}</li>' for message in regression.get("failures", []))
-        rows.append(f'<section><h2>{verdict}</h2><ul>{failures}</ul><p>Each decoder is scored against the retained reviewed truth. '
+        output_increases = ''.join(
+            '<li>' + html.escape(
+                f"{item['transmission']}/{item['decoder']}: unmatched output increased "
+                f"from {item['baseline']} to {item['current']} characters; review required."
+            ) + '</li>'
+            for item in regression.get('text_output_increases', [])
+        )
+        rows.append(f'<section><h2>{verdict}</h2><ul>{failures}{output_increases}</ul><p>Each decoder is scored against the retained reviewed truth. '
+                    'Text recovery does not require complete STX/EOT frames. Reference coverage is the primary text gate; '
+                    'extra output is reported separately and increases require review. CER remains diagnostic. '
                     'The regression limits preserve the accepted GramPy baseline; fldigi is a comparison reference.</p>'
                     '<table><tr><th>Broadcast</th><th>Metric</th><th>GramPy</th><th>fldigi</th></tr>'
                     + ''.join(comparison_rows) + '</table>' + mae_increase_table(regression) + '</section>')

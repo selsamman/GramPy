@@ -93,12 +93,68 @@ configuration.
 | `center_hz` | `None` | Optional positive center-frequency hint in Hz. |
 | `block_samples` | `262_144` | Positive input-inspection block size. |
 | `trace_level` | `"none"` | Diagnostic detail: `"none"`, `"summary"`, `"events"`, or `"full"`. |
+| `text_sideband_mode` | `"soft_sum"` | Combine qualified AM text sidebands; automatically fall back to single-side decoding when unresolved. |
+| `am_carrier_hz` | `None` | Estimate the carrier automatically; a finite number supplies a fixed override relative to IQ zero. |
+| `text_sideband_workers` | `2` | Measure the two tone banks concurrently; set `1` for sequential measurement. |
 
 `DecodeConfig` also exposes picture-estimation, persistent-tone, pipeline, and
 resource-bound controls. They support decoder evaluation and benchmarking and
 are not general tuning preferences. Their accepted values and defaults are
 defined by the versioned [configuration schema](../../src/grampy/schemas/mfsk-decode-config-v1.json).
 Use the defaults unless evaluating a specific decoder configuration.
+
+By default, GramPy combines both AM sidebands' text evidence before
+error correction with `text_sideband_mode="soft_sum"`. It automatically
+estimates the AM carrier from IQ and checks for matching modulation in both
+sidebands. `am_carrier_hz` is an optional manual override, measured from IQ
+zero in Hz (zero is valid). This is a different frequency from `center_hz`, the positive modem
+tone center. The setting requires both sidebands to be present in the captured
+bandwidth; ordinary audio or single-sideband IQ does not supply the missing
+received evidence. `"peak_contrast"` selects one side's tone row at each symbol
+and is available for comparison. An explicit `"single"` preserves the earlier
+decoder and serialized configuration.
+
+`text_sideband_workers=1` measures the two sides sequentially from the same
+input block; the default `2` measures them concurrently. Both use one combined stream
+through the existing text decoder. Parallel speedup depends on the host and
+block size and requires benchmarking. These options apply to MFSK32/MFSK64
+text, including automatic mode dispatch and post-picture text. RSID acquisition
+and picture sample estimation retain their existing algorithms, although
+changed text headers can change which pictures are discovered. Automatic
+estimation uses bounded snapshots within the requested interval and searches
+within 200 Hz of IQ zero. It checks carrier identity against conjugate
+sideband modulation, follows supported slow frequency drift, and falls back
+to the original single-sideband path if the evidence is insufficient or
+ambiguous. An explicit override remains fixed for the call.
+
+The output's `decoder.configuration` records the effective settings.
+`decoder.am_carrier_estimation`, present in diagnostic and compact products
+when estimation was requested, records the requested options, measurements,
+resolved offset/track or fallback reason. A fallback also emits an
+`am-carrier-unresolved-single-sideband` warning. Internal resolved tracks use
+original input-sample coordinates and are included in receiver checkpoints.
+Automatic estimation does not recover two independent received sidebands
+from ordinary audio. Insufficient AM evidence automatically selects the
+single-sideband path; callers do not need to supply a carrier offset.
+
+The accepted two-worker soft-sum candidate with automatic carrier selection
+passed all 318 regular tests and all four broadcasts' numerical checks under the
+[unframed text scoring contract](text-scoring.md). Coverage improves in every
+recording and unmatched output decreases. Some picture identities change,
+including two additional heavily damaged WINB pictures recovered through better
+text headers. These downstream changes were reviewed and accepted with the text
+improvement; picture sample processing and STX/EOT admission are unchanged.
+No marker-recovery retry is required to
+obtain those text improvements. Automatic settings reproduce every raster from
+the fixed-offset soft-sum qualification. Text changes are mixed against those
+manual settings: 26 more reference characters overall, with four fewer on
+July 22 and slightly more unmatched output overall. Peak contrast remains a
+comparison option. See the [acceptance record](../provenance/changes/20261209-text-sideband-adoption/README.md)
+for integrated default-path and platform validation. Native Windows execution
+of the new path has not been qualified in this work.
+
+The CLI exposes the same settings as `--text-sideband-mode`, `--am-carrier-hz`
+and `--text-sideband-workers`.
 
 ## Result and status
 

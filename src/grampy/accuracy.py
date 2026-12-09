@@ -4,14 +4,17 @@ from dataclasses import dataclass
 import difflib
 import math
 import re
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 
 ACCURACY_SCHEMA = "grampy-accuracy.v1"
+BROADCAST_TEXT_POLICY = "unframed-content-v1"
+LEGACY_FRAMED_TEXT_POLICY = "legacy-stx-eot-v1"
 _LINE_ENDING = re.compile(r"\r\n|\r|\n")
 _PRESENTATION_SPACE = re.compile(r"[ \t\f\v]+")
+_TRANSPORT_CONTROLS = str.maketrans("", "", "\x00\x02\x04")
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,52 @@ def score_text(reference: str, decoded: str) -> dict[str, Any]:
         "reference_coverage": matches / len(reference) if reference else None,
         "longest_correct_run": longest,
         "exact": reference == decoded,
+    }
+
+
+def score_broadcast_text(
+    reference: str,
+    decoded: str,
+    *,
+    decoded_framing: Literal["none", "stx-eot"] = "none",
+) -> dict[str, Any]:
+    """Score recovered content and preserve the historical framed score.
+
+    The default content view omits NUL, STX and EOT from both inputs before
+    normalizing presentation whitespace. Framing diagnostics use the raw
+    decoded stream, and the legacy score uses only complete framed payloads.
+    """
+
+    if decoded_framing not in {"none", "stx-eot"}:
+        raise ValueError(f"unsupported decoded framing: {decoded_framing}")
+
+    framed = extract_framed_payload(decoded)
+    framing_diagnostics = framed.diagnostics()
+    legacy_framed = score_text(
+        normalize_presentation_text(reference),
+        normalize_presentation_text(framed.text),
+    )
+    if decoded_framing == "stx-eot":
+        return {
+            **legacy_framed,
+            "text_policy": LEGACY_FRAMED_TEXT_POLICY,
+            "framing_diagnostics": framing_diagnostics,
+        }
+    content = score_text(
+        normalize_presentation_text(reference.translate(_TRANSPORT_CONTROLS)),
+        normalize_presentation_text(decoded.translate(_TRANSPORT_CONTROLS)),
+    )
+    decoded_count = content["decoded_characters"]
+    return {
+        **content,
+        "text_policy": BROADCAST_TEXT_POLICY,
+        "primary_metric": "reference_coverage",
+        "total_unmatched_output": content["insertions"] + content["substitutions"],
+        "matched_output_fraction": (
+            content["matches"] / decoded_count if decoded_count else None
+        ),
+        "framing_diagnostics": framing_diagnostics,
+        "legacy_framed": legacy_framed,
     }
 
 

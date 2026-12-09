@@ -54,7 +54,6 @@ truth. For example:
 tools/mfsk-accuracy text \
   --truth reviewed.txt \
   --decoded decoded.txt \
-  --decoded-framing stx-eot \
   --output text-score.json
 
 tools/mfsk-accuracy picture \
@@ -62,6 +61,11 @@ tools/mfsk-accuracy picture \
   --decoded received.png \
   --output picture-score.json
 ```
+
+Text scoring defaults to unframed reference recovery and reports extra output
+and legacy framed scores separately. Use `--decoded-framing stx-eot` only when
+explicitly reproducing the legacy complete-frame measurement. See
+[text scoring](../docs/decoder/text-scoring.md).
 
 `tools/wav-to-sigmf` converts a suitable WAV source into a SigMF pair.
 `tools/analyze-mfsk-color-fixture` and `tools/mfsk-image-review` support

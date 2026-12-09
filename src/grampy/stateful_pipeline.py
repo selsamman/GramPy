@@ -8,6 +8,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from .sideband import validate_text_sideband_options
 from .stateful_text import PictureHeaderScanner, StatefulVaricodeParser
 from .text_decode import (
     FixedTrackToneObserver,
@@ -131,12 +132,20 @@ def decode_p11d_text_region(
     initial_state: int | None = 0,
     mode_segment_id: str = "mode-p11d-0001",
     phase_hint_input_sample: float | None = None,
+    text_sideband_mode: str = "single",
+    am_carrier_hz: float | None = None,
+    text_sideband_workers: int = 1,
+    am_carrier_track: list[dict[str, int | float]] | None = None,
 ) -> MFSKTextDecode:
     """Decode one established fixed-mode region with the selected P11D path."""
     if orientation not in {"normal", "reverse"}:
         raise ValueError("P11D text region requires a fixed orientation")
     if block_samples < 1:
         raise ValueError("P11D text block size must be positive")
+    am_carrier_track = validate_text_sideband_options(
+        text_sideband_mode, am_carrier_hz, text_sideband_workers,
+        am_carrier_track=am_carrier_track, sample_rate=sample_rate,
+    )
     initial_planning_stop = min(
         input_stop, input_start + int(round(180.0 * sample_rate))
     )
@@ -173,6 +182,10 @@ def decode_p11d_text_region(
         ("coarse", coarse_frequency, coarse_clock),
         ("tracked", frequency_track, clock_track),
     ):
+        primary_timing_erasure_policy = "none" if name == "coarse" else "measure"
+        erasure_policy = (
+            primary_timing_erasure_policy if text_sideband_mode == "single" else "measure"
+        )
         candidates[name] = {
             "name": name,
             "acquisition_center_hz": float(center_hz),
@@ -185,7 +198,12 @@ def decode_p11d_text_region(
                 clock_track=candidate_clock,
                 orientation=orientation,
                 initial_state=initial_state,
-                erasure_policy=("none" if name == "coarse" else "measure"),
+                erasure_policy=erasure_policy,
+                primary_timing_erasure_policy=primary_timing_erasure_policy,
+                text_sideband_mode=text_sideband_mode,
+                am_carrier_hz=am_carrier_hz,
+                text_sideband_workers=text_sideband_workers,
+                am_carrier_track=am_carrier_track,
             ),
             "raw_events": [],
             "raw_headers": [],
@@ -311,6 +329,17 @@ def decode_p11d_text_region(
         if event["octet"] is not None and event["control_role"] is None
     ]
     diagnostics = _combined_pass_diagnostics(selected)
+    tone_evidence = {
+        "symbol_count": diagnostics["observation_count"],
+        "frequency_track": frequency_track.to_dict(),
+        "clock_track": clock_track.to_dict(),
+        "transition_crossover_clock": {
+            **transition_clock_evidence,
+            "operative": tracked_transition_clock is not None,
+        },
+    }
+    if "sideband" in diagnostics:
+        tone_evidence["sideband"] = diagnostics["sideband"]
     epoch_interval = {
         "start": input_start,
         "stop": input_stop,
@@ -357,15 +386,7 @@ def decode_p11d_text_region(
                 "reset_events": reset_events,
                 "picture_headers": raw_headers,
             },
-            "tone_evidence": {
-                "symbol_count": diagnostics["observation_count"],
-                "frequency_track": frequency_track.to_dict(),
-                "clock_track": clock_track.to_dict(),
-                "transition_crossover_clock": {
-                    **transition_clock_evidence,
-                    "operative": tracked_transition_clock is not None,
-                },
-            },
+            "tone_evidence": tone_evidence,
             "bit_evidence": {"erasure_count": diagnostics["erasure_count"]},
             "fec_evidence": {
                 "decoder": "64-state stateful soft-input Viterbi",
@@ -597,6 +618,7 @@ def _restart_candidates_after_picture(
     for name, candidate in candidates.items():
         candidate_frequency = coarse_frequency if name == "coarse" else frequency
         candidate_clock = coarse_clock if name == "coarse" else clock
+        prior_receiver = candidate["receiver"]
         candidate["public_epoch"] += 1
         candidate["frequency_track"] = candidate_frequency
         candidate["clock_track"] = candidate_clock
@@ -613,7 +635,9 @@ def _restart_candidates_after_picture(
             clock_track=candidate_clock,
             orientation=orientation,
             initial_state=None,
-            erasure_policy=("none" if name == "coarse" else "measure"),
+            erasure_policy=prior_receiver.erasure_policy,
+            primary_timing_erasure_policy=prior_receiver.primary_timing_erasure_policy,
+            **prior_receiver._sideband_configuration(),
         )
 
 
@@ -793,23 +817,42 @@ class P11DTextEvidencePass:
         traceback_depth: int = 384,
         sustained_loss_symbols: int = 12,
         erasure_policy: str = "measure",
+        primary_timing_erasure_policy: str | None = None,
+        text_sideband_mode: str = "single",
+        am_carrier_hz: float | None = None,
+        text_sideband_workers: int = 1,
+        am_carrier_track: list[dict[str, int | float]] | None = None,
     ) -> None:
         if traceback_depth != 384:
             raise ValueError("P11D requires the qualified 384-bit horizon")
         if erasure_policy not in {"measure", "none"}:
             raise ValueError("P11D text erasure policy is invalid")
+        if primary_timing_erasure_policy not in {None, "measure", "none"}:
+            raise ValueError("P11D primary timing erasure policy is invalid")
         self.sample_rate = float(sample_rate)
         self.tone_spacing_hz = float(tone_spacing_hz)
         self.frequency_track = frequency_track
         self.clock_track = clock_track
         self.orientation = orientation
         self.erasure_policy = erasure_policy
+        self.primary_timing_erasure_policy = (
+            primary_timing_erasure_policy
+            if (
+                text_sideband_mode != "single"
+                and primary_timing_erasure_policy is not None
+            )
+            else erasure_policy
+        )
         self.mode = "MFSK32" if tone_spacing_hz == 31.25 else "MFSK64"
         self._observer = FixedTrackToneObserver(
             sample_rate=sample_rate,
             frequency_track=frequency_track,
             clock_track=clock_track,
             tone_spacing_hz=tone_spacing_hz,
+            text_sideband_mode=text_sideband_mode,
+            am_carrier_hz=am_carrier_hz,
+            text_sideband_workers=text_sideband_workers,
+            am_carrier_track=am_carrier_track,
         )
         self._receiver = StatefulBoundedTextReceiver(
             orientation=orientation,
@@ -880,6 +923,12 @@ class P11DTextEvidencePass:
         self._previous_observation = None
 
     def checkpoint(self) -> dict[str, Any]:
+        previous = self._previous_observation
+        sideband_configuration = self._sideband_configuration()
+        if sideband_configuration:
+            sideband_configuration["primary_timing_erasure_policy"] = (
+                self.primary_timing_erasure_policy
+            )
         return {
             "schema": self.SCHEMA,
             "configuration": {
@@ -890,6 +939,7 @@ class P11DTextEvidencePass:
                 "erasure_policy": self.erasure_policy,
                 "frequency_track": self.frequency_track.to_dict(),
                 "clock_track": self.clock_track.to_dict(),
+                **sideband_configuration,
             },
             "observer": self._observer.checkpoint(),
             "receiver": self._receiver.checkpoint(),
@@ -907,27 +957,23 @@ class P11DTextEvidencePass:
                 "tail_imag": self._crossover_tail.imag.tolist(),
                 "previous_observation": (
                     None
-                    if self._previous_observation is None
+                    if previous is None
                     else {
-                        "symbol_index": int(
-                            self._previous_observation.symbol_index
-                        ),
-                        "input_interval": [
-                            int(value) for value in
-                            self._previous_observation.input_interval
-                        ],
-                        "log_metrics": [
-                            float(value) for value in
-                            self._previous_observation.log_metrics
-                        ],
+                        "symbol_index": int(previous.symbol_index),
+                        "input_interval": [int(value) for value in previous.input_interval],
+                        "log_metrics": [float(value) for value in previous.log_metrics],
                         "winner_runner_up_margin_nats": (
-                            self._previous_observation
-                            .winner_runner_up_margin_nats
+                            previous.winner_runner_up_margin_nats
                         ),
-                        "noise_log_metric": (
-                            self._previous_observation.noise_log_metric
+                        "noise_log_metric": previous.noise_log_metric,
+                        "erased": bool(previous.erased),
+                        **(
+                            {
+                                "primary_log_metrics": list(previous.primary_log_metrics),
+                                "primary_erased": previous.primary_erased,
+                            }
+                            if previous.primary_log_metrics is not None else {}
                         ),
-                        "erased": bool(self._previous_observation.erased),
                     }
                 ),
             },
@@ -963,12 +1009,19 @@ class P11DTextEvidencePass:
                 checkpoint["receiver"]["sustained_loss_symbols"]
             ),
             erasure_policy=str(configuration.get("erasure_policy", "measure")),
+            primary_timing_erasure_policy=configuration.get(
+                "primary_timing_erasure_policy"
+            ),
+            text_sideband_mode=configuration.get("text_sideband_mode", "single"),
+            am_carrier_hz=configuration.get("am_carrier_hz"),
+            text_sideband_workers=configuration.get("text_sideband_workers", 1),
+            am_carrier_track=configuration.get("am_carrier_track"),
         )
         instance._restore_in_place(checkpoint)
         return instance
 
     def diagnostics(self) -> dict[str, Any]:
-        return {
+        diagnostics = {
             "organization": "one_sequential_transactional_text_evidence_pass",
             "traceback_depth": 384,
             "requested_samples": self._requested_samples,
@@ -982,6 +1035,28 @@ class P11DTextEvidencePass:
             "epoch": self._receiver.epoch,
             "state_digest": self.state_digest(),
         }
+        if self._observer.text_sideband_mode != "single":
+            diagnostics["sideband"] = {
+                "mode": self._observer.text_sideband_mode,
+                "am_carrier_hz": self._observer.am_carrier_hz,
+            }
+            carrier_track = self._observer.am_carrier_track
+            if carrier_track is not None:
+                diagnostics["sideband"]["am_carrier_track"] = carrier_track
+        return diagnostics
+
+    def _sideband_configuration(self) -> dict[str, Any]:
+        if self._observer.text_sideband_mode == "single":
+            return {}
+        configuration = {
+            "text_sideband_mode": self._observer.text_sideband_mode,
+            "am_carrier_hz": self._observer.am_carrier_hz,
+            "text_sideband_workers": self._observer.text_sideband_workers,
+        }
+        carrier_track = self._observer.am_carrier_track
+        if carrier_track is not None:
+            configuration["am_carrier_track"] = carrier_track
+        return configuration
 
     def transition_clock_before(
         self, input_stop: int, *, input_start: int | None = None
@@ -1001,9 +1076,13 @@ class P11DTextEvidencePass:
         if len(eligible) > 128:
             indices = np.linspace(0, len(eligible) - 1, 128, dtype=np.int64)
             eligible = [eligible[int(index)] for index in indices]
-        return _fit_precomputed_transition_clock(
+        clock, evidence, covariance = _fit_precomputed_transition_clock(
             eligible, nominal_symbol_samples=self.clock_track.samples_per_symbol
         )
+        if self._observer.text_sideband_mode != "single":
+            evidence["tone_sequence_source"] = "adjacent_primary_sideband_winners"
+            evidence["primary_timing_erasure_policy"] = self.primary_timing_erasure_policy
+        return clock, evidence, covariance
 
     def _restore_in_place(self, checkpoint: dict[str, Any]) -> None:
         configuration = checkpoint.get("configuration", {})
@@ -1011,12 +1090,40 @@ class P11DTextEvidencePass:
             raise ValueError("P11D frequency track changed")
         if configuration.get("clock_track") != self.clock_track.to_dict():
             raise ValueError("P11D clock track changed")
+        sideband_configuration = self._sideband_configuration()
+        for key in (
+            "text_sideband_mode", "am_carrier_hz", "text_sideband_workers", "am_carrier_track"
+        ):
+            if configuration.get(key) != sideband_configuration.get(key):
+                raise ValueError("P11D text sideband configuration changed")
+        stream = checkpoint.get("transition_crossover_stream", {})
+        previous = stream.get("previous_observation")
+        if sideband_configuration:
+            if configuration.get("primary_timing_erasure_policy") != (
+                self.primary_timing_erasure_policy
+            ):
+                raise ValueError("P11D primary timing erasure policy changed")
+            if previous is not None:
+                primary_metrics = (
+                    previous.get("primary_log_metrics") if isinstance(previous, dict) else None
+                )
+                if (
+                    not isinstance(primary_metrics, list)
+                    or len(primary_metrics) != 16
+                    or any(
+                        type(value) not in (float, int) or not -np.inf < value < np.inf
+                        for value in primary_metrics
+                    )
+                    or type(previous.get("primary_erased")) is not bool
+                ):
+                    raise ValueError("malformed P11D primary-sideband checkpoint observation")
         self._observer = FixedTrackToneObserver.restore(
             checkpoint["observer"],
             sample_rate=self.sample_rate,
             frequency_track=self.frequency_track,
             clock_track=self.clock_track,
             tone_spacing_hz=self.tone_spacing_hz,
+            **sideband_configuration,
         )
         self._receiver = StatefulBoundedTextReceiver.restore(
             checkpoint["receiver"]
@@ -1030,7 +1137,6 @@ class P11DTextEvidencePass:
         self._crossover_records = copy.deepcopy(
             checkpoint.get("transition_crossovers", [])
         )
-        stream = checkpoint.get("transition_crossover_stream", {})
         tail_real = stream.get("tail_real", [])
         tail_imag = stream.get("tail_imag", [])
         self._crossover_tail = np.asarray(
@@ -1040,7 +1146,6 @@ class P11DTextEvidencePass:
         self._crossover_tail_start = (
             None if tail_start is None else int(tail_start)
         )
-        previous = stream.get("previous_observation")
         self._previous_observation = (
             None
             if previous is None
@@ -1053,6 +1158,11 @@ class P11DTextEvidencePass:
                 ),
                 noise_log_metric=float(previous["noise_log_metric"]),
                 erased=bool(previous["erased"]),
+                primary_log_metrics=(
+                    tuple(previous["primary_log_metrics"])
+                    if "primary_log_metrics" in previous else None
+                ),
+                primary_erased=previous.get("primary_erased"),
             )
         )
 
@@ -1061,7 +1171,7 @@ class P11DTextEvidencePass:
         samples: np.ndarray,
         *,
         input_start: int,
-        observations: Sequence[Any],
+        observations: Sequence[StatefulToneObservation],
     ) -> None:
         values = np.asarray(samples, dtype=np.complex128)
         if len(self._crossover_tail):
@@ -1075,11 +1185,23 @@ class P11DTextEvidencePass:
         sequence = list(observations)
         if self._previous_observation is not None:
             sequence.insert(0, self._previous_observation)
+        # The crossover correlator measures the primary sideband on the
+        # original IQ. Fusion can recover text when those tones are weak.
+        combined_sidebands = self._observer.text_sideband_mode != "single"
+        measure_erasures = self.primary_timing_erasure_policy == "measure"
         for previous, current in zip(sequence, sequence[1:]):
-            if previous.erased or current.erased:
-                continue
-            previous_metrics = np.asarray(previous.log_metrics, dtype=np.float64)
-            current_metrics = np.asarray(current.log_metrics, dtype=np.float64)
+            if combined_sidebands:
+                if measure_erasures and (previous.primary_erased or current.primary_erased):
+                    continue
+                previous_row = previous.primary_log_metrics
+                current_row = current.primary_log_metrics
+            else:
+                if previous.erased or current.erased:
+                    continue
+                previous_row = previous.log_metrics
+                current_row = current.log_metrics
+            previous_metrics = np.asarray(previous_row, dtype=np.float64)
+            current_metrics = np.asarray(current_row, dtype=np.float64)
             previous_ordered = np.sort(previous_metrics)
             current_ordered = np.sort(current_metrics)
             margin = min(

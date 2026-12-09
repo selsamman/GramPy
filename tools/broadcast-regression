@@ -10,8 +10,23 @@ from pathlib import Path
 import subprocess
 import sys
 
+from grampy.api import DecodeConfig
+
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DECODE = DecodeConfig()
 PICTURE_MAE_REGRESSION_FRACTION = 0.01
+TEXT_SCORING_POLICY = {
+    "policy": "unframed-content-v1",
+    "primary_metric": "reference_coverage",
+    "extra_output": "review",
+    "legacy_framed": "diagnostic",
+}
+TEXT_CONTRACT = {"text_policy": TEXT_SCORING_POLICY["policy"],
+                 "text_primary_metric": TEXT_SCORING_POLICY["primary_metric"]}
+TEXT_DIAGNOSTICS = {"text_cer", "text_insertions", "text_unmatched_output"}
+REQUIRED_METRICS = TEXT_DIAGNOSTICS | {"text_coverage", "pictures_detected", "pictures_scored"}
+ACQUISITION_COUNTS = ("missed_count", "false_count")
+REQUIRED_ACQUISITION_METRICS = {f"acquisition_{key}" for key in (*ACQUISITION_COUNTS, "exact")}
 
 
 def read(path):
@@ -26,6 +41,63 @@ def write(path, value):
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def finite_number(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def unique_carrier_offsets(entries):
+    offsets = dict(entries)
+    if len(offsets) != len(entries):
+        raise ValueError("--am-carrier-map contains duplicate transmission IDs")
+    return offsets
+
+
+def candidate_configuration(args, policy):
+    candidate_options = ("--text-sideband-mode", "--text-sideband-workers", "--am-carrier-hz")
+    for argument in policy["decode_arguments"]:
+        option = argument.partition("=")[0]
+        if option.startswith("--") and any(flag.startswith(option) for flag in candidate_options):
+            raise ValueError(f"{option} must be set through the broadcast candidate options")
+    offsets = {}
+    workers = args.text_sideband_workers
+    if workers is None:
+        workers = 1 if args.text_sideband_mode == "single" else DEFAULT_DECODE.text_sideband_workers
+    if args.text_sideband_mode == "single":
+        if args.am_carrier_map is not None or workers != 1:
+            raise ValueError("--am-carrier-map and extra workers require a combined text sideband mode")
+    elif args.am_carrier_map is not None:
+        offsets = json.loads(args.am_carrier_map.read_text(), object_pairs_hook=unique_carrier_offsets)
+        if not isinstance(offsets, dict):
+            raise ValueError("--am-carrier-map must be a JSON object")
+        selected = {case["transmission"] for case in policy["cases"]}
+        if offsets.keys() != selected:
+            missing = sorted(selected - offsets.keys())
+            unexpected = sorted(offsets.keys() - selected)
+            raise ValueError(f"--am-carrier-map must cover exactly the selected transmissions: "
+                             f"missing {missing}, unexpected {unexpected}")
+        for transmission, offset in offsets.items():
+            if not finite_number(offset):
+                raise ValueError(f"--am-carrier-map offset for {transmission} must be a finite number")
+    return {"text_sideband_mode": args.text_sideband_mode, "text_sideband_workers": workers,
+            "am_carrier_offsets_hz": offsets}
+
+
+def candidate_arguments(configuration, transmission):
+    if configuration == {"text_sideband_mode": DEFAULT_DECODE.text_sideband_mode,
+                         "text_sideband_workers": DEFAULT_DECODE.text_sideband_workers,
+                         "am_carrier_offsets_hz": {}}:
+        # Exercise the public CLI defaults in the production gate.
+        return []
+    arguments = ["--text-sideband-mode", configuration["text_sideband_mode"],
+                 "--text-sideband-workers", configuration["text_sideband_workers"]]
+    if configuration["text_sideband_mode"] != "single" and configuration["am_carrier_offsets_hz"]:
+        arguments.extend(["--am-carrier-hz", configuration["am_carrier_offsets_hz"][transmission]])
+    return arguments
 
 
 def preflight(corpus, policy):
@@ -68,21 +140,27 @@ def preflight(corpus, policy):
 
 
 def metrics(score):
+    content = score["text"]
     values = {
-        "text_cer": score["text"]["character_error_rate"],
-        "text_coverage": score["text"]["reference_coverage"],
+        "text_cer": content["character_error_rate"],
+        "text_coverage": content["reference_coverage"],
+        "text_insertions": content["insertions"],
+        "text_unmatched_output": content["total_unmatched_output"],
         "pictures_detected": score["picture_summary"]["detected"],
         "pictures_scored": score["picture_summary"]["pixel_scored"],
     }
-    acquisition = score.get("acquisition")
-    if acquisition:
-        for key in ("missed_count", "false_count"):
+    direct = score["decoder"] == "radiogram-direct-iq"
+    acquisition = score["acquisition"] if direct else score.get("acquisition")
+    if direct or acquisition is not None:
+        if not isinstance(acquisition, dict) or type(acquisition.get("exact")) is not bool:
+            raise ValueError("uncomputable score: acquisition_exact")
+        for key in ACQUISITION_COUNTS:
             values[f"acquisition_{key}"] = acquisition[key]
         values["acquisition_exact"] = int(acquisition["exact"])
     for picture in score["pictures"]:
         prefix = f"picture_{picture['order']}_"
         values[prefix + "detected"] = int(picture["event_status"] == "detected")
-        if picture["event_status"] == "detected" and score["decoder"] == "radiogram-direct-iq":
+        if picture["event_status"] == "detected" and direct:
             values[prefix + "complete"] = int(picture["completion_status"] == "complete")
         pixel = picture["pixel_score"]
         if pixel["status"] not in {"scored", "not_scored_picture_missing", "not_scored_missing_truth"}:
@@ -91,19 +169,40 @@ def metrics(score):
             values[prefix + "aligned_mae"] = pixel["aligned_mean_absolute_error_255"]
             values[prefix + "raw_mae"] = pixel["raw_raster"]["whole_raster"]["mean_absolute_error_255"]
     for key, value in values.items():
-        if not isinstance(value, (int, float)) or not math.isfinite(value):
+        if not finite_number(value):
             raise ValueError(f"uncomputable score: {key}")
     return values
 
 
 def score_contract(score):
-    return {"text_algorithm": score["text"].get("alignment_algorithm"),
+    text = score["text"]
+    if (text.get("text_policy") != TEXT_CONTRACT["text_policy"]
+            or text.get("primary_metric") != TEXT_CONTRACT["text_primary_metric"]):
+        raise ValueError("unsupported text scoring contract")
+    return {**TEXT_CONTRACT, "text_algorithm": text.get("alignment_algorithm"),
             "alignment_parameters": score.get("alignment_parameters"),
             "pixel_algorithms": sorted({p["pixel_score"]["algorithm"] for p in score["pictures"]
                                         if p["pixel_score"]["status"] == "scored"})}
 
 
-def compare(current, baseline, epsilon=1e-9, *, mae_increases=None):
+def validate_baseline_scores(baseline, policy):
+    for case in policy["cases"]:
+        transmission = case["transmission"]
+        for decoder in ("grampy", "fldigi"):
+            label = f"{transmission}/{decoder}"
+            contract = baseline["score_contracts"][transmission][decoder]
+            if not isinstance(contract, dict) or any(contract.get(key) != value for key, value in TEXT_CONTRACT.items()):
+                raise ValueError(f"incompatible baseline text scoring contract: {label}; requalification required")
+            bounds = baseline["scores"][transmission][decoder]
+            required = REQUIRED_METRICS | (REQUIRED_ACQUISITION_METRICS if decoder == "grampy" else set())
+            if not isinstance(bounds, dict) or not required <= bounds.keys():
+                raise ValueError(f"missing required baseline metrics: {label}")
+            for key, value in bounds.items():
+                if not finite_number(value):
+                    raise ValueError(f"uncomputable baseline metric: {label}/{key}")
+
+
+def compare(current, baseline, epsilon=1e-9, *, mae_increases=None, text_output_increases=None):
     failures = []
     # Lost measurements cannot pass. Newly recovered pictures may add metrics;
     # their changed raster identities still require human review.
@@ -111,9 +210,13 @@ def compare(current, baseline, epsilon=1e-9, *, mae_increases=None):
         failures.append("metric coverage lost")
     for key, bound in baseline.items():
         value = current.get(key)
-        if (not isinstance(value, (int, float)) or not math.isfinite(value)
-                or not isinstance(bound, (int, float)) or not math.isfinite(bound)):
+        if not finite_number(value) or not finite_number(bound):
             failures.append(f"{key}: missing or invalid baseline/current metric")
+            continue
+        if key in TEXT_DIAGNOSTICS:
+            if key == "text_unmatched_output" and text_output_increases is not None and value > bound:
+                text_output_increases.append({"metric": key, "baseline": bound, "current": value,
+                                              "increase": value - bound})
             continue
         if key.startswith("picture_") and key.endswith(("_raw_mae", "_aligned_mae")):
             limit = bound * (1 + PICTURE_MAE_REGRESSION_FRACTION)
@@ -148,15 +251,26 @@ def main(argv=None):
     parser.add_argument("--baseline", type=Path, default=ROOT / "tests/fixtures/broadcast-baseline.json")
     parser.add_argument("--output", required=True, type=Path, help="new empty output directory")
     parser.add_argument("--record-baseline", type=Path, help="explicit calibration; never reports a passing regression")
+    parser.add_argument("--text-sideband-mode", choices=("single", "soft_sum", "peak_contrast"),
+                        default=DEFAULT_DECODE.text_sideband_mode,
+                        help="candidate AM text sideband mode (default: production setting)")
+    parser.add_argument("--text-sideband-workers", type=int, choices=(1, 2),
+                        help="candidate workers (default: production setting, or 1 for single)")
+    parser.add_argument("--am-carrier-map", type=Path,
+                        help="optional JSON carrier overrides for every selected transmission; absent means automatic estimation")
     args = parser.parse_args(argv)
     output = args.output.resolve()
     if output.exists():
         parser.error("output directory must not already exist; every run decodes afresh")
     output.mkdir(parents=True)
+    candidate = None
     try:
         policy = read(args.policy)
         if policy.get("schema") != "grampy-broadcast-policy.v1" or not policy.get("cases"):
             raise ValueError("a versioned nonempty broadcast policy is required")
+        if policy.get("text_scoring", TEXT_SCORING_POLICY) != TEXT_SCORING_POLICY:
+            raise ValueError("unsupported broadcast text scoring policy")
+        candidate = candidate_configuration(args, policy)
         identities = preflight(args.corpus, policy)
         baseline = None if args.record_baseline else read(args.baseline)
         if not args.record_baseline and (not isinstance(baseline, dict)
@@ -164,11 +278,16 @@ def main(argv=None):
             raise ValueError("unsupported broadcast baseline schema")
         if baseline and (baseline["inputs"] != identities or baseline["policy"] != policy):
             raise ValueError("inputs or policy changed; review and explicitly requalify the baseline")
+        if baseline:
+            if baseline.get("acceptance_status") != "adopted_by_user_decision":
+                raise ValueError("baseline requires explicit adoption; calibration evidence is not an accepted baseline")
+            validate_baseline_scores(baseline, policy)
         if args.record_baseline and args.record_baseline.exists():
             raise ValueError("refusing to overwrite a baseline")
         revision = source_revision()
         scores, failures, images, contracts = {}, [], {}, {}
         mae_increases = []
+        text_output_increases = []
         for case in policy["cases"]:
             transmission = case["transmission"]
             print(f"Full broadcast: {transmission}", flush=True)
@@ -179,7 +298,7 @@ def main(argv=None):
             manifest = output / "decodes" / transmission / "decode.json"
             run("-m", "grampy.cli", "--in-meta", source / "capture.sigmf-meta",
                 "--in-data", source / "capture.sigmf-data", "--out-manifest", manifest,
-                *policy["decode_arguments"])
+                *policy["decode_arguments"], *candidate_arguments(candidate, transmission))
             direct_path = output / "grampy" / f"{transmission}-score.json"
             reference_path = output / "fldigi" / f"{transmission}-score.json"
             common = ["--corpus", args.corpus, "--program", case["program"], "--transmission", transmission,
@@ -190,29 +309,31 @@ def main(argv=None):
                 "--reference-id", policy["reference_id"], "--decoder-version", "4.2.13", "--output", reference_path)
             direct = read(direct_path)
             reference = read(reference_path)
-            scores[transmission] = {"grampy": metrics(direct), "fldigi": metrics(reference)}
             contracts[transmission] = {"grampy": score_contract(direct), "fldigi": score_contract(reference)}
+            scores[transmission] = {"grampy": metrics(direct), "fldigi": metrics(reference)}
             images[transmission] = {str(p["order"]): digest(Path(p["decoded_artifact"]))
                                     for p in direct["pictures"] if p.get("decoded_artifact")}
             if baseline:
                 if contracts[transmission] != baseline["score_contracts"][transmission]:
                     raise ValueError(f"scoring contract changed: {transmission}; requalification required")
-                if transmission not in baseline["scores"]:
-                    raise ValueError(f"missing baseline transmission: {transmission}")
                 for decoder in ("grampy", "fldigi"):
-                    increases = []
+                    picture_increases, output_increases = [], []
                     failures.extend(f"{transmission}/{decoder}: {message}" for message in
                                     compare(scores[transmission][decoder], baseline["scores"][transmission][decoder],
-                                            mae_increases=increases))
-                    mae_increases.extend(dict(entry, transmission=transmission, decoder=decoder) for entry in increases)
+                                            mae_increases=picture_increases, text_output_increases=output_increases))
+                    mae_increases.extend(dict(entry, transmission=transmission, decoder=decoder) for entry in picture_increases)
+                    text_output_increases.extend(dict(entry, transmission=transmission, decoder=decoder)
+                                                 for entry in output_increases)
         evidence = {"schema": "grampy-broadcast-baseline.v1", "source_revision": revision,
+                    "acceptance_status": "calibration_requires_review",
                     "runtime": {"python": platform.python_version(), "platform": platform.platform(),
                                 "dependencies": {name: importlib.metadata.version(name) for name in ("numpy", "scipy", "Pillow")}},
                     "source_hashes": {str(path.relative_to(ROOT)): digest(path) for path in sorted((ROOT / "src/grampy").glob("*.py"))},
-                    "policy": policy, "inputs": identities, "scores": scores, "images": images, "score_contracts": contracts}
+                    "policy": policy, "candidate_configuration": candidate,
+                    "inputs": identities, "scores": scores, "images": images, "score_contracts": contracts}
         if preflight(args.corpus, policy) != identities:
             raise ValueError("corpus inputs changed during the broadcast run")
-        review_required = bool(baseline and images != baseline["images"])
+        review_required = bool(baseline and (images != baseline["images"] or text_output_increases))
         automatic_passed = bool(baseline and not failures)
         report = {"schema": "grampy-broadcast-regression.v1", "source_revision": revision,
                   "source_hashes": evidence["source_hashes"], "runtime": evidence["runtime"],
@@ -221,8 +342,10 @@ def main(argv=None):
                   "computable": True, "automated_passed": automatic_passed,
                   "passed": automatic_passed and not review_required,
                   "failures": failures, "scores": scores, "inputs": identities,
+                  "candidate_configuration": candidate,
                   "picture_mae_regression_fraction": PICTURE_MAE_REGRESSION_FRACTION,
                   "picture_mae_increases": mae_increases,
+                  "text_output_increases": text_output_increases,
                   "score_contracts": contracts,
                   "human_review_required": review_required, "html_review": "review/index.html"}
         write(output / "result.json", report)
@@ -238,7 +361,8 @@ def main(argv=None):
             return 0
         return 3 if automatic_passed and review_required else 1
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        write(output / "result.json", {"computable": False, "passed": False, "error": str(error)})
+        write(output / "result.json", {"computable": False, "passed": False, "error": str(error),
+                                       "candidate_configuration": candidate})
         print(f"broadcast-regression: {error}", file=sys.stderr)
         return 1
 

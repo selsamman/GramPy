@@ -162,15 +162,24 @@ class SigmfHarnessTests(unittest.TestCase):
             self.assertEqual(
                 manifest["diagnostics"]["bytes_written"], output.stat().st_size
             )
+            carrier = manifest["decoder"]["am_carrier_estimation"]
+            self.assertEqual(carrier["requested_configuration"], {
+                "text_sideband_mode": "soft_sum",
+                "am_carrier_hz": None,
+                "text_sideband_workers": 2,
+            })
+            self.assertEqual(carrier["status"], "unresolved")
+            self.assertEqual(carrier["effective_text_sideband_mode"], "single")
             stage_timings = manifest["diagnostics"]["stage_wall_seconds"]
             self.assertEqual(
                 set(stage_timings),
                 {
                     "ingest_open_validate",
                     "input_hashing",
-                "sample_inspection",
-                "acquisition_segmentation",
-                "sample_materialization",
+                    "sample_inspection",
+                    "acquisition_segmentation",
+                    "am_carrier_estimation",
+                    "sample_materialization",
                     "text_acquisition_evidence_fec_framing",
                     "picture_transition_raster_artifacts",
                     "manifest_assembly_validation",

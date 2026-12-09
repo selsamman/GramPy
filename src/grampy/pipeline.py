@@ -33,6 +33,8 @@ from .resources import load_json
 from .text_manifest import build_text_manifest
 from .reception_quality import build_reception_quality_manifest
 from .decode_quality import add_decode_confidence
+from .sideband import validate_text_sideband_options, mirrored_tone_frequencies
+from .carrier import estimate_am_carrier
 
 
 SCHEMA_NAME = "mfsk-decode-manifest-v1.json"
@@ -58,8 +60,17 @@ class DecodeConfig:
     picture_range_workers: int = 1
     picture_range_components: int = 16_384
     picture_max_in_flight_ranges: int = 1
+    text_sideband_mode: str = "soft_sum"
+    am_carrier_hz: float | None = None
+    text_sideband_workers: int = 2
+    am_carrier_track: list[dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
+        track = validate_text_sideband_options(
+            self.text_sideband_mode, self.am_carrier_hz, self.text_sideband_workers,
+            allow_automatic=True, am_carrier_track=self.am_carrier_track,
+        )
+        object.__setattr__(self, "am_carrier_track", track)
         if self.block_samples <= 0:
             raise ValueError("block_samples must be positive")
         if self.picture_component_estimator not in {
@@ -112,8 +123,50 @@ class DecodeConfig:
             "picture_max_in_flight_ranges": self.picture_max_in_flight_ranges,
             "persistent_intermediates": False,
         }
+        document.update(_text_sideband_kwargs(self))
         _validate_schema(document, "mfsk-decode-config-v1.json")
         return document
+
+
+def _text_sideband_kwargs(config: DecodeConfig) -> dict[str, Any]:
+    """Keep legacy call and run identities unchanged when diversity is off."""
+    if config.text_sideband_mode == "single":
+        return {}
+    return {
+        "text_sideband_mode": config.text_sideband_mode,
+        "am_carrier_hz": config.am_carrier_hz,
+        "text_sideband_workers": config.text_sideband_workers,
+        **({"am_carrier_track": config.am_carrier_track}
+           if config.am_carrier_track is not None else {}),
+    }
+
+
+def _resolve_am_carrier(recording: SigmfRecording, config: DecodeConfig, mode_segments=()):
+    """Resolve automatic settings once; observers/checkpoints receive concrete values."""
+    if config.text_sideband_mode == "single" or config.am_carrier_hz is not None:
+        return config, None
+    evidence = estimate_am_carrier(recording)
+    evidence["requested_configuration"] = _text_sideband_kwargs(config)
+    if evidence["status"] == "resolved":
+        segments = [s for s in mode_segments if config.mode == "auto" or s["mode"] == config.mode]
+        if config.mode != "auto" and config.center_hz is not None:
+            segments = [{"mode": config.mode, "center_hz": config.center_hz}]
+        carriers = np.asarray([a["carrier_hz"] for a in evidence.get("carrier_track") or []])
+        carrier = carriers if len(carriers) else evidence["carrier_hz"]
+        try:
+            for segment in segments:
+                spacing = 31.25 if segment["mode"] == "MFSK32" else 62.5
+                tones = segment["center_hz"] + (np.arange(16) - 7.5) * spacing
+                mirrored_tone_frequencies(tones, carrier, recording.sample_rate)
+        except ValueError as error:
+            evidence.update(status="unresolved", reason="incompatible_mirrored_band: " + str(error))
+    if evidence["status"] == "resolved":
+        resolved = replace(config, am_carrier_hz=evidence["carrier_hz"],
+                           am_carrier_track=evidence.get("carrier_track"))
+    else:
+        resolved = replace(config, text_sideband_mode="single", text_sideband_workers=1)
+    evidence["effective_text_sideband_mode"] = resolved.text_sideband_mode
+    return resolved, evidence
 
 
 def run_reference_pipeline(
@@ -156,9 +209,16 @@ def run_reference_pipeline(
     if monitor.warnings:
         recording = replace(recording, recovery=recovery)
     finish_stage("sample_inspection", stage_start)
+    carrier_estimation = None
+    carrier_read_samples = 0
     stage_start = time.perf_counter()
     acquisition = acquire_modes(recording)
     finish_stage("acquisition_segmentation", stage_start)
+    if config.text_sideband_mode != "single" and config.am_carrier_hz is None:
+        stage_start = time.perf_counter()
+        config, carrier_estimation = _resolve_am_carrier(recording, config, acquisition.mode_segments)
+        carrier_read_samples = carrier_estimation.get("requested_read_samples", 0)
+        finish_stage("am_carrier_estimation", stage_start)
     stage_start = time.perf_counter()
     bounded_organization = (
         recording.requested_stop - recording.requested_start
@@ -176,12 +236,13 @@ def run_reference_pipeline(
     mode_text_decodes: list[MFSKTextDecode] = []
     decode_warnings: list[dict[str, str]] = []
     if config.mode == "auto":
-        mode_text_decodes, decode_warnings = _decode_automatic_text(
+        mode_text_decodes, automatic_warnings = _decode_automatic_text(
             recording,
             acquisition,
             config,
             run_wall_start=wall_start,
         )
+        decode_warnings.extend(automatic_warnings)
         text_decode = (
             _merge_automatic_text(mode_text_decodes, acquisition.mode_segments)
             if mode_text_decodes else None
@@ -203,6 +264,7 @@ def run_reference_pipeline(
                     center_hint_hz=config.center_hz,
                     persistent_tone_policy=config.persistent_tone_policy,
                     fit_transition_clock=True,
+                    **_text_sideband_kwargs(config),
                 )
             )
             mode_text_decodes = [text_decode]
@@ -236,6 +298,7 @@ def run_reference_pipeline(
                     artifact_dir=artifact_dir,
                     artifact_path_prefix=artifact_path_prefix,
                     run_wall_start=wall_start,
+                    **_text_sideband_kwargs(config),
                     component_estimator=config.picture_component_estimator,
                     component_window=config.picture_component_window,
                     filter_profile=config.picture_filter_profile,
@@ -280,6 +343,7 @@ def run_reference_pipeline(
                     center_hz=text_decode.mode_segment["center_hz"],
                     picture_decode=picture_decode,
                     text_decode=text_decode,
+                    **_text_sideband_kwargs(config),
                 )
             if picture_decode is not None and config.mode != "auto":
                 _suppress_accepted_picture_text(text_decode, picture_decode)
@@ -303,6 +367,8 @@ def run_reference_pipeline(
                 "interval": [recording.requested_start, recording.requested_stop],
                 "config": config_document,
                 "decoder_version": DECODER_VERSION,
+                **({"am_carrier_estimation": carrier_estimation}
+                   if carrier_estimation is not None else {}),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -324,6 +390,11 @@ def run_reference_pipeline(
                 "message": f"{config.mode} text did not contain both STX and a later EOT",
             }
         )
+    if carrier_estimation is not None and carrier_estimation["status"] != "resolved":
+        warnings.append({
+            "code": "am-carrier-unresolved-single-sideband",
+            "message": "Using single-sideband text: " + carrier_estimation["reason"],
+        })
     if picture_warning is not None:
         warnings.append(picture_warning)
     if text_decode is not None:
@@ -353,7 +424,11 @@ def run_reference_pipeline(
                     "stop": recording.requested_stop,
                 },
             },
-            "decoder": {"version": DECODER_VERSION, "configuration": config_document},
+            "decoder": {
+                "version": DECODER_VERSION, "configuration": config_document,
+                **({"am_carrier_estimation": carrier_estimation}
+                   if carrier_estimation is not None else {}),
+            },
             "mode_segments": mode_segments,
             "text_events": text_decode.text_events if text_decode else [],
             "pictures": picture_decode.pictures if picture_decode else [],
@@ -402,6 +477,8 @@ def run_reference_pipeline(
         "decoder": {
             "version": DECODER_VERSION,
             "configuration": config_document,
+            **({"am_carrier_estimation": carrier_estimation}
+               if carrier_estimation is not None else {}),
             "dependencies": _dependency_versions(),
             "platform": {
                 "python": platform.python_version(),
@@ -436,6 +513,7 @@ def run_reference_pipeline(
             "bytes_read": (
                 2 * meta_path.stat().st_size
                 + data_path.stat().st_size
+                + carrier_read_samples * recording.bytes_per_sample
                 + 2 * (recording.requested_stop - recording.requested_start)
                 * recording.bytes_per_sample
                 + (
@@ -450,6 +528,7 @@ def run_reference_pipeline(
             "peak_temporary_storage_bytes": 0,
             "repeated_input_sample_reads": (
                 2 * (recording.requested_stop - recording.requested_start)
+                + carrier_read_samples
                 + (
                     picture_decode.diagnostics.get("requested_read_samples", 0)
                     if picture_decode else 0
@@ -471,7 +550,8 @@ def run_reference_pipeline(
                 _bounded_working_set_organization(config)
                 if bounded_organization else "complete_requested_region"
             ),
-            "maximum_materialized_iq_samples": (
+            "maximum_materialized_iq_samples": max(
+                (carrier_estimation or {}).get("maximum_materialized_samples", 0),
                 text_decode.diagnostics.get("bounded_organization", {}).get(
                     "maximum_materialized_iq_samples", len(samples)
                 )
@@ -826,6 +906,7 @@ def _decode_bounded_text(
                     ),
                     persistent_tone_policy=config.persistent_tone_policy,
                     fit_transition_clock=True,
+                    **_text_sideband_kwargs(config),
                 )
             except ValueError as error:
                 failures += 1
@@ -1041,6 +1122,7 @@ def _decode_p11d_bounded_text(
             block_samples=config.block_samples,
             initial_state=0,
             mode_segment_id=segment_id,
+            **_text_sideband_kwargs(config),
         )
         decoded_segments.append(decoded)
         bounded = decoded.diagnostics["bounded_organization"]
@@ -1292,6 +1374,7 @@ def _refine_damaged_picture_headers(
                     center_hint_hz=window.get("center_hz", config.center_hz),
                     persistent_tone_policy=config.persistent_tone_policy,
                     fit_transition_clock=True,
+                    **_text_sideband_kwargs(config),
                 )
             except ValueError as error:
                 last_error = error
@@ -1425,6 +1508,7 @@ def _refine_damaged_picture_headers(
                 ),
                 persistent_tone_policy=config.persistent_tone_policy,
                 fit_transition_clock=True,
+                **_text_sideband_kwargs(config),
             )
         except ValueError as error:
             refinements.append({
@@ -1559,6 +1643,7 @@ def _decode_automatic_pictures(
                     max_in_flight_ranges=config.picture_max_in_flight_ranges,
                 ) if mode == "MFSK64" else None),
                 id_offset=id_offset,
+                **_text_sideband_kwargs(config),
             )
         except ValueError as error:
             warnings.append({
@@ -1626,7 +1711,17 @@ def _decode_bounded_pictures(
     boundary_estimator: str,
     range_config: PictureRangeConfig | None,
     id_offset: int = 0,
+    text_sideband_mode: str = "single",
+    am_carrier_hz: float | None = None,
+    text_sideband_workers: int = 1,
+    am_carrier_track: list[dict[str, Any]] | None = None,
 ) -> PictureDecode:
+    sideband_kwargs = ({
+        "text_sideband_mode": text_sideband_mode,
+        "am_carrier_hz": am_carrier_hz,
+        "text_sideband_workers": text_sideband_workers,
+        **({"am_carrier_track": am_carrier_track} if am_carrier_track is not None else {}),
+    } if text_sideband_mode != "single" else {})
     descriptors, rejected = parse_picture_headers(text_decode.text_events)
     first_descriptor_wall_seconds = (
         time.perf_counter() - run_wall_start if descriptors else None
@@ -1752,6 +1847,7 @@ def _decode_bounded_pictures(
             picture_decode=decoded,
             text_decode=text_decode,
             id_offset=id_offset + len(pictures),
+            **sideband_kwargs,
         )
         pictures.extend(decoded.pictures)
         if (
@@ -1805,6 +1901,10 @@ def _reacquire_picture_text_epochs(
     picture_decode: Any,
     text_decode: Any,
     id_offset: int = 0,
+    text_sideband_mode: str = "single",
+    am_carrier_hz: float | None = None,
+    text_sideband_workers: int = 1,
+    am_carrier_track: list[dict[str, Any]] | None = None,
 ) -> None:
     """Start bounded, independent modem epochs after completed pictures.
 
@@ -1841,6 +1941,12 @@ def _reacquire_picture_text_epochs(
                 trace_level="none",
                 mode=mode,
                 center_hint_hz=center_hz,
+                **({
+                    "text_sideband_mode": text_sideband_mode,
+                    "am_carrier_hz": am_carrier_hz,
+                    "text_sideband_workers": text_sideband_workers,
+                    **({"am_carrier_track": am_carrier_track} if am_carrier_track is not None else {}),
+                } if text_sideband_mode != "single" else {}),
             )
         except ValueError as error:
             evidence.update({"status": "not_acquired", "failure": str(error)})

@@ -182,6 +182,8 @@ def build_text_manifest(source: Mapping[str, Any]) -> dict[str, Any]:
         "decoder": {
             "version": source["decoder"]["version"],
             "configuration": dict(source["decoder"]["configuration"]),
+            **({"am_carrier_estimation": source["decoder"]["am_carrier_estimation"]}
+               if "am_carrier_estimation" in source["decoder"] else {}),
         },
         "input": {
             "metadata_sha256": source_input["metadata_sha256"],

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -71,6 +72,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--picture-range-workers", type=int, default=1)
     parser.add_argument("--picture-range-components", type=int, default=16_384)
     parser.add_argument("--picture-max-in-flight-ranges", type=int, default=1)
+    parser.add_argument(
+        "--text-sideband-mode", choices=("single", "soft_sum", "peak_contrast"),
+        default=DecodeConfig.text_sideband_mode,
+        help="AM text evidence combination (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--am-carrier-hz", type=float,
+        help="Override AM carrier offset from IQ zero in Hz (default: estimate automatically)",
+    )
+    parser.add_argument(
+        "--text-sideband-workers", type=int, choices=(1, 2),
+        default=DecodeConfig.text_sideband_workers,
+        help="Tone measurement workers for sideband combination (default: %(default)s)",
+    )
     return parser
 
 
@@ -103,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
             picture_range_workers=args.picture_range_workers,
             picture_range_components=args.picture_range_components,
             picture_max_in_flight_ranges=args.picture_max_in_flight_ranges,
+            text_sideband_mode=args.text_sideband_mode,
+            am_carrier_hz=args.am_carrier_hz,
+            text_sideband_workers=args.text_sideband_workers,
         )
         if all(product_paths):
             root = args.out_text_manifest.parent
@@ -188,7 +206,17 @@ def _write_terminal_failure(
         },
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
+    if args.text_sideband_mode != "single":
+        document["configuration"].update({
+            "text_sideband_mode": args.text_sideband_mode,
+            "am_carrier_hz": args.am_carrier_hz,
+            "text_sideband_workers": args.text_sideband_workers,
+        })
+    for key in ("center_hz", "am_carrier_hz"):
+        value = document["configuration"].get(key)
+        if isinstance(value, float) and not math.isfinite(value):
+            document["configuration"][key] = str(value)
+    payload = (json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )

@@ -8,11 +8,87 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from grampy.api import DecodeProducts
+from grampy.api import DecodeConfig, DecodeProducts
 from grampy.cli import main
 
 
 class CliPublicApiTests(unittest.TestCase):
+    def test_cli_single_override_preserves_legacy_configuration(self) -> None:
+        with (
+            patch("grampy.cli.decode_iq", return_value={}) as decode,
+            patch("grampy.cli.write_manifest_atomic"),
+        ):
+            self.assertEqual(main([
+                "--in-meta", "capture.sigmf-meta", "--in-data", "capture.sigmf-data",
+                "--out-manifest", "results/decode.json", "--text-sideband-mode", "single",
+            ]), 0)
+        config = decode.call_args.kwargs["config"]
+        self.assertEqual(config.text_sideband_mode, "single")
+        self.assertEqual(
+            config.to_dict(),
+            DecodeConfig(text_sideband_mode="single", text_sideband_workers=1).to_dict(),
+        )
+
+    def test_rejected_nonfinite_carrier_writes_valid_terminal_json(self) -> None:
+        for value in ("nan", "inf", "-inf"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "failed.json"
+                with patch("grampy.cli.decode_iq") as decode:
+                    status = main([
+                        "--in-meta", "absent.sigmf-meta", "--in-data", "absent.sigmf-data",
+                        "--out-manifest", str(target), "--text-sideband-mode", "soft_sum",
+                        f"--am-carrier-hz={value}",
+                    ])
+                decode.assert_not_called()
+                self.assertNotEqual(status, 0)
+                def reject_constant(token):
+                    raise AssertionError(f"non-JSON numeric token: {token}")
+                document = json.loads(target.read_text(), parse_constant=reject_constant)
+                self.assertEqual(document["status"], "failed")
+                self.assertEqual(document["configuration"]["am_carrier_hz"], value)
+
+    def test_explicit_am_sideband_settings_reach_public_decode(self) -> None:
+        with (
+            patch("grampy.cli.decode_iq", return_value={}) as decode,
+            patch("grampy.cli.write_manifest_atomic"),
+        ):
+            status = main([
+                "--in-meta", "capture.sigmf-meta",
+                "--in-data", "capture.sigmf-data",
+                "--out-manifest", "results/decode.json",
+                "--text-sideband-mode", "peak_contrast",
+                "--am-carrier-hz", "-12.5",
+                "--text-sideband-workers", "1",
+            ])
+        self.assertEqual(status, 0)
+        config = decode.call_args.kwargs["config"]
+        self.assertEqual(config.text_sideband_mode, "peak_contrast")
+        self.assertEqual(config.am_carrier_hz, -12.5)
+        self.assertEqual(config.text_sideband_workers, 1)
+        self.assertEqual(config.to_dict()["text_sideband_mode"], "peak_contrast")
+
+    def test_am_sideband_configuration_accepts_auto_or_finite_carrier(self) -> None:
+        default = DecodeConfig().to_dict()
+        self.assertEqual(default["text_sideband_mode"], "soft_sum")
+        self.assertIsNone(default["am_carrier_hz"])
+        self.assertEqual(default["text_sideband_workers"], 2)
+        for carrier in (float("nan"), float("inf")):
+            with self.subTest(carrier=carrier), self.assertRaises(ValueError):
+                DecodeConfig(text_sideband_mode="soft_sum", am_carrier_hz=carrier)
+        for workers in (0, 3, 1.5, True):
+            with self.subTest(workers=workers), self.assertRaises(ValueError):
+                DecodeConfig(
+                    text_sideband_mode="soft_sum", am_carrier_hz=0,
+                    text_sideband_workers=workers,
+                )
+        # Single-sideband runs preserve the legacy configuration and run ID.
+        legacy = DecodeConfig(text_sideband_mode="single", text_sideband_workers=1).to_dict()
+        for key in ("text_sideband_mode", "am_carrier_hz", "text_sideband_workers"):
+            self.assertNotIn(key, legacy)
+        self.assertEqual(
+            legacy, DecodeConfig(text_sideband_mode="single", am_carrier_hz=0).to_dict()
+        )
+
     def test_cli_decodes_through_public_api_then_writes_result(self) -> None:
         manifest = {"schema": "grampy-decode-manifest.v1"}
         with (
@@ -56,6 +132,10 @@ class CliPublicApiTests(unittest.TestCase):
         self.assertEqual(decode.call_count, 1)
         self.assertFalse(decode.call_args.kwargs["include_diagnostic_manifest"])
         self.assertEqual(decode.call_args.kwargs["artifact_root"], Path("results"))
+        config = decode.call_args.kwargs["config"]
+        self.assertEqual(config.text_sideband_mode, "soft_sum")
+        self.assertIsNone(config.am_carrier_hz)
+        self.assertEqual(config.text_sideband_workers, 2)
         self.assertEqual(write.call_count, 2)
         write.assert_any_call(Path("results/text.manifest.json"), products.text_manifest)
         write.assert_any_call(Path("results/quality.manifest.json"), products.quality_manifest)

@@ -1,12 +1,25 @@
 {
-  "acceptance_record": "docs/provenance/changes/20261128-audio-stutter-recovery/README.md",
+  "acceptance_record": "docs/provenance/changes/20261209-text-sideband-adoption/README.md",
   "acceptance_status": "adopted_by_user_decision",
-  "accepted_on": "2026-11-30",
+  "accepted_on": "2026-12-09",
+  "adoption": {
+    "evidence": "docs/provenance/changes/20261209-text-sideband-adoption/qualification.json",
+    "previous_baseline_sha256": "4b12eb61766d0a2cbbb2514d5a2e9b13b24694ea7fc547c1f24b95823a1c048b",
+    "qualification_report_sha256": "30719e17f16d8eba6113dbd776cf8e59ede5ad9db5add5b13c35c851ff424720",
+    "scope": "AM text evidence combination with automatic carrier; picture algorithms and bracketing unchanged"
+  },
+  "candidate_configuration": {
+    "am_carrier_offsets_hz": {},
+    "text_sideband_mode": "soft_sum",
+    "text_sideband_workers": 2
+  },
   "images": {
     "winb-20260718T023007Z-9265000": {
-      "2": "11ee438fdf7800bdaee6a609b5dcca06306ab6536daec904680e0a8fdf39d267",
-      "3": "42b75b1d752e1e21b5324fb03975563a9e3546d2d062debe335ab7a3a17774a0",
-      "7": "ba5935c84936af3ff5b9b13db06a45de9e57a8c6e6bfe18dc640f729174cfd5e"
+      "1": "2b2fcbc5250de24650ae72a9ad4e0a07273487fc728b07e7786f4d38ed9f7670",
+      "2": "b90cb4c95f766d81feb272cc1594b03b4e6573d1d20714b455bb01b4a7332d4a",
+      "3": "921cbf5ff00c806c3bd2a9eb71e8301705f22ca72b65863cbc43a527d9923d84",
+      "4": "7248814c75128e837eeb0529a31dfb5631506a20ecad3e5bd81b3b54b2be0417",
+      "7": "beb0bd483ab23a9fe98a4be9f25746703694004222ddaf033d2b695284a05418"
     },
     "wrmi-20260708T133006Z-15770000": {
       "1": "4c334110a29b0aa03793f57815624f7706976f58f3a4422d5f8ad98c092fc1b2",
@@ -36,8 +49,8 @@
       "3": "2e8da2a3c8075c0ab8a4f6419428356174c733390c0a23b50d79fadaae3358d9",
       "4": "ea0a05af6440eb2a7be274d42c4acfdf1ab5a712bced688a971c7003ae8636f8",
       "5": "6e7e7f497b77736e2a684e59cebcb674768f7162fb647dc8e9ec14b1823dbbf9",
-      "6": "3c2edaec131f5928869567d802d14d91f99e2cc1ad22616951c4c4026eb9ad2b",
-      "7": "728de574247fdc0c60473e0ada4c8d65d5b89c1a3cf8df32dd26bb884fdff34d",
+      "6": "4473718c49537755ae38c7d8cdd3c7d35f345e44c3f4cc55979812da27674a46",
+      "7": "ea37418f2681b2c060f9b84d1f624ee0f18c937a8a90413e299d87b348dc965b",
       "8": "41dcc6f24e0aa9c623edc2b11683b4e294e6e9c141ea66fd80cce64a30b63b00",
       "9": "5a17ac7f9f60de1d0ab7830d3aa7c0ed61f8e6ef729470485deb99e3b7439459"
     }
@@ -180,7 +193,13 @@
       "25.0",
       "--offset-penalty",
       "0.0005"
-    ]
+    ],
+    "text_scoring": {
+      "extra_output": "review",
+      "legacy_framed": "diagnostic",
+      "policy": "unframed-content-v1",
+      "primary_metric": "reference_coverage"
+    }
   },
   "runtime": {
     "dependencies": {
@@ -188,7 +207,7 @@
       "numpy": "2.5.2",
       "scipy": "1.18.0"
     },
-    "platform": "macOS-15.7.7-arm64-arm-64bit-Mach-O",
+    "platform": "macOS-15.8.3-arm64-arm-64bit-Mach-O",
     "python": "3.14.3"
   },
   "schema": "grampy-broadcast-baseline.v1",
@@ -203,7 +222,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       },
       "grampy": {
         "alignment_parameters": {
@@ -214,7 +235,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       }
     },
     "wrmi-20260708T133006Z-15770000": {
@@ -227,7 +250,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       },
       "grampy": {
         "alignment_parameters": {
@@ -238,7 +263,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       }
     },
     "wrmi-20260722T133008Z-15770000": {
@@ -251,7 +278,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       },
       "grampy": {
         "alignment_parameters": {
@@ -262,7 +291,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       }
     },
     "wrmi-20260729T133010Z-15770000": {
@@ -275,7 +306,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       },
       "grampy": {
         "alignment_parameters": {
@@ -286,7 +319,9 @@
         "pixel_algorithms": [
           "bounded-regularized-offset-viterbi-v1"
         ],
-        "text_algorithm": "python-difflib-sequence-matcher-v1"
+        "text_algorithm": "python-difflib-sequence-matcher-v1",
+        "text_policy": "unframed-content-v1",
+        "text_primary_metric": "reference_coverage"
       }
     }
   },
@@ -307,34 +342,44 @@
         "picture_8_detected": 0,
         "pictures_detected": 2,
         "pictures_scored": 2,
-        "text_cer": 0.22023362251519912,
-        "text_coverage": 0.8421340255481932
+        "text_cer": 0.3282328027870756,
+        "text_coverage": 0.8655645877450645,
+        "text_insertions": 2837,
+        "text_unmatched_output": 3146
       },
       "grampy": {
         "acquisition_exact": 1,
         "acquisition_false_count": 0,
         "acquisition_missed_count": 0,
-        "picture_1_detected": 0,
-        "picture_2_aligned_mae": 55.23522186279297,
+        "picture_1_aligned_mae": 63.394039154052734,
+        "picture_1_complete": 1,
+        "picture_1_detected": 1,
+        "picture_1_raw_mae": 64.56468332237563,
+        "picture_2_aligned_mae": 55.107662200927734,
         "picture_2_complete": 1,
         "picture_2_detected": 1,
-        "picture_2_raw_mae": 55.23522371364653,
-        "picture_3_aligned_mae": 64.75051879882812,
+        "picture_2_raw_mae": 55.10766219239374,
+        "picture_3_aligned_mae": 64.7680435180664,
         "picture_3_complete": 1,
         "picture_3_detected": 1,
-        "picture_3_raw_mae": 64.75052196804648,
-        "picture_4_detected": 0,
+        "picture_3_raw_mae": 64.76804193899783,
+        "picture_4_aligned_mae": 60.010894775390625,
+        "picture_4_complete": 1,
+        "picture_4_detected": 1,
+        "picture_4_raw_mae": 61.78575234615426,
         "picture_5_detected": 0,
         "picture_6_detected": 0,
-        "picture_7_aligned_mae": 66.63819885253906,
+        "picture_7_aligned_mae": 66.56306457519531,
         "picture_7_complete": 1,
         "picture_7_detected": 1,
-        "picture_7_raw_mae": 66.63820052896125,
+        "picture_7_raw_mae": 66.56306797528171,
         "picture_8_detected": 0,
-        "pictures_detected": 3,
-        "pictures_scored": 3,
-        "text_cer": 0.3583578113259102,
-        "text_coverage": 0.8723273447639867
+        "pictures_detected": 5,
+        "pictures_scored": 5,
+        "text_cer": 0.36477901496003823,
+        "text_coverage": 0.9423457886467654,
+        "text_insertions": 4496,
+        "text_unmatched_output": 4735
       }
     },
     "wrmi-20260708T133006Z-15770000": {
@@ -365,8 +410,10 @@
         "picture_8_raw_mae": 52.03558877836679,
         "pictures_detected": 8,
         "pictures_scored": 8,
-        "text_cer": 0.059120859283328824,
-        "text_coverage": 0.9567650509973824
+        "text_cer": 0.07103529199386226,
+        "text_coverage": 0.9621807022294431,
+        "text_insertions": 368,
+        "text_unmatched_output": 491
       },
       "grampy": {
         "acquisition_exact": 1,
@@ -406,8 +453,10 @@
         "picture_8_raw_mae": 53.570601782913414,
         "pictures_detected": 8,
         "pictures_scored": 8,
-        "text_cer": 0.07347233504828955,
-        "text_coverage": 0.9469266179258056
+        "text_cer": 0.08313024641213106,
+        "text_coverage": 0.9962090441375575,
+        "text_insertions": 879,
+        "text_unmatched_output": 905
       }
     },
     "wrmi-20260722T133008Z-15770000": {
@@ -438,8 +487,10 @@
         "picture_8_raw_mae": 17.903963976414225,
         "pictures_detected": 8,
         "pictures_scored": 8,
-        "text_cer": 0.0086754559737687,
-        "text_coverage": 0.9948083885511305
+        "text_cer": 0.057449279322358084,
+        "text_coverage": 0.9948083885511305,
+        "text_insertions": 765,
+        "text_unmatched_output": 795
       },
       "grampy": {
         "acquisition_exact": 1,
@@ -479,8 +530,10 @@
         "picture_8_raw_mae": 12.691749585406301,
         "pictures_detected": 8,
         "pictures_scored": 8,
-        "text_cer": 0.016121319762278843,
-        "text_coverage": 0.9894118450713847
+        "text_cer": 0.04276248377621422,
+        "text_coverage": 0.9982922330760298,
+        "text_insertions": 601,
+        "text_unmatched_output": 621
       }
     },
     "wrmi-20260729T133010Z-15770000": {
@@ -518,8 +571,10 @@
         "picture_9_raw_mae": 16.14885473709003,
         "pictures_detected": 11,
         "pictures_scored": 10,
-        "text_cer": 0.006717478361968738,
-        "text_coverage": 0.9958661671618654
+        "text_cer": 0.09856607673427206,
+        "text_coverage": 0.9985789949618912,
+        "text_insertions": 752,
+        "text_unmatched_output": 762
       },
       "grampy": {
         "acquisition_exact": 1,
@@ -553,14 +608,14 @@
         "picture_5_complete": 1,
         "picture_5_detected": 1,
         "picture_5_raw_mae": 11.662462639997372,
-        "picture_6_aligned_mae": 17.33922576904297,
+        "picture_6_aligned_mae": 17.342973709106445,
         "picture_6_complete": 1,
         "picture_6_detected": 1,
-        "picture_6_raw_mae": 17.434309764309763,
-        "picture_7_aligned_mae": 13.349175453186035,
+        "picture_6_raw_mae": 17.47796857463524,
+        "picture_7_aligned_mae": 13.082526206970215,
         "picture_7_complete": 1,
         "picture_7_detected": 1,
-        "picture_7_raw_mae": 16.14829047196768,
+        "picture_7_raw_mae": 13.082525919357135,
         "picture_8_complete": 1,
         "picture_8_detected": 1,
         "picture_9_aligned_mae": 12.214438438415527,
@@ -569,18 +624,159 @@
         "picture_9_raw_mae": 12.214437967379144,
         "pictures_detected": 11,
         "pictures_scored": 10,
-        "text_cer": 0.04392197390518021,
-        "text_coverage": 0.966541790466348
+        "text_cer": 0.08422684407699264,
+        "text_coverage": 0.999095724066658,
+        "text_insertions": 645,
+        "text_unmatched_output": 652
       }
     }
   },
+  "scoring_migration": {
+    "authorization": "Sam approved revising scoring after the four-capture unframed comparison.",
+    "date": "2026-12-09",
+    "measurements": [
+      {
+        "after": {
+          "text_cer": 0.14911093058940336,
+          "text_coverage": 0.9524325300117339,
+          "text_insertions": 1125,
+          "text_unmatched_output": 1309
+        },
+        "before": {
+          "text_cer": 0.07347233504828955,
+          "text_coverage": 0.9469266179258056
+        },
+        "decoder": "grampy",
+        "previous_score_sha256": "00cc31bb30c48accd4b2e64430f2c8775d8395de70eafdfeb45001c9cca424ba",
+        "source_sha256": "8e74671a1b561344c16795010c040b8d315bdd0d411141760179685c6d282e3b",
+        "transmission": "wrmi-20260708T133006Z-15770000"
+      },
+      {
+        "after": {
+          "text_cer": 0.07103529199386226,
+          "text_coverage": 0.9621807022294431,
+          "text_insertions": 368,
+          "text_unmatched_output": 491
+        },
+        "before": {
+          "text_cer": 0.059120859283328824,
+          "text_coverage": 0.9567650509973824
+        },
+        "decoder": "fldigi",
+        "previous_score_sha256": "450431c3b5b83ffa4c38d97e546f7fcc1ec512993fc7feffb7b88606a6f33cf5",
+        "source_sha256": "d87711d3685f9e9d5ec470e0f6c0c4bf3a6bf44e869c7c12ca28f9a7b8c98985",
+        "transmission": "wrmi-20260708T133006Z-15770000"
+      },
+      {
+        "after": {
+          "text_cer": 0.5904774916319421,
+          "text_coverage": 0.8963727030534873,
+          "text_insertions": 7127,
+          "text_unmatched_output": 7507
+        },
+        "before": {
+          "text_cer": 0.3583578113259102,
+          "text_coverage": 0.8723273447639867
+        },
+        "decoder": "grampy",
+        "previous_score_sha256": "096ede52a897b434939587d4eff4deb0cc777f9aa30630632b0e976c7d2e62a8",
+        "source_sha256": "1842dac93e43eaafdcb96cfd21286dbbdbc401544a74d4d2b2217b57149ecd4c",
+        "transmission": "winb-20260718T023007Z-9265000"
+      },
+      {
+        "after": {
+          "text_cer": 0.3282328027870756,
+          "text_coverage": 0.8655645877450645,
+          "text_insertions": 2837,
+          "text_unmatched_output": 3146
+        },
+        "before": {
+          "text_cer": 0.22023362251519912,
+          "text_coverage": 0.8421340255481932
+        },
+        "decoder": "fldigi",
+        "previous_score_sha256": "858b46a6b6802eb4dd5770e8a19781019e6b661a54c0502fa939b6d9db0fe362",
+        "source_sha256": "aa9db68a08c8a02e3aecdcbde1762ca0f6e86d9212fe7f2fcc57444791776063",
+        "transmission": "winb-20260718T023007Z-9265000"
+      },
+      {
+        "after": {
+          "text_cer": 0.055809823075346675,
+          "text_coverage": 0.9894118450713847,
+          "text_insertions": 662,
+          "text_unmatched_output": 705
+        },
+        "before": {
+          "text_cer": 0.016121319762278843,
+          "text_coverage": 0.9894118450713847
+        },
+        "decoder": "grampy",
+        "previous_score_sha256": "3319d5e398d7261fcd3992ea83641bf53318f24494698882292e84951e2bb790",
+        "source_sha256": "d4f7d6566303075f23a9e539feca9f5fcda0a1aa3398ccfc57054486b3f81324",
+        "transmission": "wrmi-20260722T133008Z-15770000"
+      },
+      {
+        "after": {
+          "text_cer": 0.057449279322358084,
+          "text_coverage": 0.9948083885511305,
+          "text_insertions": 765,
+          "text_unmatched_output": 795
+        },
+        "before": {
+          "text_cer": 0.0086754559737687,
+          "text_coverage": 0.9948083885511305
+        },
+        "decoder": "fldigi",
+        "previous_score_sha256": "28debe32c7e5dbb3427947ffa7b010e69ca53090de2c996e5e21f0f5d6bcd958",
+        "source_sha256": "895cdb1cd0917f14e98a521203570f6cb956772f7be5fbf28acae42ed19df767",
+        "transmission": "wrmi-20260722T133008Z-15770000"
+      },
+      {
+        "after": {
+          "text_cer": 0.12323989148688799,
+          "text_coverage": 0.966541790466348,
+          "text_insertions": 695,
+          "text_unmatched_output": 766
+        },
+        "before": {
+          "text_cer": 0.04392197390518021,
+          "text_coverage": 0.966541790466348
+        },
+        "decoder": "grampy",
+        "previous_score_sha256": "5bfd9e1388b4f36bfb0300330341ae1b59059e2dbaf990b9a9c92e4a0ada580c",
+        "source_sha256": "73237d8dc1f929900df7d6c66b460ecd83083987e34cab1fb9325e4e262f1431",
+        "transmission": "wrmi-20260729T133010Z-15770000"
+      },
+      {
+        "after": {
+          "text_cer": 0.09856607673427206,
+          "text_coverage": 0.9985789949618912,
+          "text_insertions": 752,
+          "text_unmatched_output": 762
+        },
+        "before": {
+          "text_cer": 0.006717478361968738,
+          "text_coverage": 0.9958661671618654
+        },
+        "decoder": "fldigi",
+        "previous_score_sha256": "f8c9b55444c125483c6366c74df976ece8e39a298ff71b4bf6d3703d9499ac6f",
+        "source_sha256": "d040eed6babbc33911eee2fd1614f67559f883bca65f76f0e3e8bfafdfd91b96",
+        "transmission": "wrmi-20260729T133010Z-15770000"
+      }
+    ],
+    "policy": "unframed-content-v1",
+    "previous_baseline_sha256": "7ec371c4e63e43b23659aadfcc6183ce97cdb0cef839acbc7154f752b5abc38c",
+    "product_baseline_unchanged": true,
+    "record": "docs/provenance/changes/20261209-scoring-qualification/README.md"
+  },
   "source_hashes": {
     "src/grampy/__init__.py": "3317d8d65f5b86022abac06adc5ff5048d0b1fba83ab4481738b216c3eb45a89",
-    "src/grampy/accuracy.py": "d932f0a3f3e5bccb31849756e37dc0b447915914aa02fb15cdd3470711c1de41",
-    "src/grampy/accuracy_cli.py": "39a4e5a09b1242ca7a737c0a24fe9d00ac46803e9351e129c98e3c6d757bc85e",
+    "src/grampy/accuracy.py": "3ce85c85126649a2d3a8b31a5ad105bf7e631c8ab0fb6e43eee67e07b5aa7973",
+    "src/grampy/accuracy_cli.py": "747da2937f00e49abf62b7ac5dca4da6ce4fd427df3c5b3323e8057ec07d7182",
     "src/grampy/acquisition.py": "17aa672b424f9b4ac858cf772cb02a97c562d2803b8bfcf6921ac4adf422f9f4",
     "src/grampy/api.py": "00d59716e58a78aa2ca1d3b00d7a101f168c7fd71f602bebdf5104b66c9a9928",
-    "src/grampy/cli.py": "f1e24a1eb11019b7504f7ee594c95b34a4f8210f59f3eb05cbc79ae3848a2fc3",
+    "src/grampy/carrier.py": "e3b4ac07a9bed4c4a3e72d0a25f5d22d8f87e0cc17203ca002171a370f5be844",
+    "src/grampy/cli.py": "1cf0e6fb7852734ac9bfa3324eb73d1a7bc13b5fcd6efae9359ab0928d6eb142",
     "src/grampy/coordinates.py": "70cfb36c0f40682c34eaa622ac0a277c36d4429a5780f1e7cb3cb8411c2a1d28",
     "src/grampy/corpus.py": "ea69026cf2df6ae470e54e7a07d943db785547fd141a6d43dd0bbd441b5f054c",
     "src/grampy/corpus_cli.py": "d96ad8c205df7486a6c13e6807178cff101bdd694dd901d9036e459c9a6651f9",
@@ -594,21 +790,22 @@
     "src/grampy/mfsk_segment_encode.py": "1a7cbe6584236ff1e0dcb71659d804ed18a8c82654930c04ffa10dc284537a28",
     "src/grampy/picture_decode.py": "266a641b525e08e228d37817af4815200a0f4ef5a0d89992b178c29e9107a899",
     "src/grampy/picture_encode.py": "3e5c1a761d54052db3045a5fcf31b46fb275ca7af6f57c7f2571a2aa6b0947c6",
-    "src/grampy/pipeline.py": "7b369d14c48a7e7e1c1704d05b3f6f0e8b46eb49490816147d08668aaeb9e7dc",
-    "src/grampy/reception_quality.py": "33e8b1b5ff70b449c29270e96b996f1b4e3a966d3cea105d7f4cd100a3afb576",
+    "src/grampy/pipeline.py": "3992f2e9dcba91cab59f259045241925c147405d2f9cf9aa0008628db6b0ca49",
+    "src/grampy/reception_quality.py": "c11d92beb34ff933c89bfc4e5563cdd410cf87d2992f17c134b15b1e43b7cc22",
     "src/grampy/resources.py": "474882ec0ae2340c9a125a3c9ff128c5ad59ab585c9bccd7003ac0612736112e",
     "src/grampy/rsid.py": "7f6457ec6f095b8625b2128f6c7f9c1dff2bbf5099c1146635907807d5ab5c73",
     "src/grampy/rsid_encode.py": "c13414837fda148fd3ba29b3578f6c9dbe693a028c084554abc4223953616b08",
+    "src/grampy/sideband.py": "2fcc2e090ecd7326a10ee4f105c47f8773d659bc2d1571283a87e6f85041eaba",
     "src/grampy/sidecar.py": "c8f64d789f9b32c3ed17a739137a757da3c250d14ad586cf157f25ff017b5954",
     "src/grampy/sigmf.py": "e7298ddaf3a75ede815a57080bea90145244aa0ceefb0830471f676afe672471",
-    "src/grampy/stateful_pipeline.py": "ea99d7519782aa20dbadaa7c1dde0437571f32e506044c1f92f4096356a5e5c5",
+    "src/grampy/stateful_pipeline.py": "7f2928407912f2d05b9b9a6cc3217245a5aea00449973327ed48a31a2f550e27",
     "src/grampy/stateful_text.py": "5a76d1dcec81295ed42171f3691383685ca820469d4ceea4a299ca598f950fc4",
-    "src/grampy/stutter.py": "8014995a2ead59ce54c4c51cb9e8f144887ebc4b87551d1393744446774d5470",
-    "src/grampy/text_decode.py": "4326ac7f73d6ed30b33810db1845eefb10a7b9bf64bce774757ad5c2ad64a6ff",
+    "src/grampy/stutter.py": "727d2db89bbb6720cb89c9c6a45e9d071d40cbe8cd487ead013b5eaeda4e9785",
+    "src/grampy/text_decode.py": "98ff6375b20d69b416ccc45be42cf1fcc950bb7ee78695c330c2ea888ad03cec",
     "src/grampy/text_encode.py": "a815c65ea303b789a3a058caa957da6d2b2f7ae84545dfe1640777704af6bed2",
-    "src/grampy/text_manifest.py": "54f0b0fef596a3260e017df286042b153b7e32cd09eafea9a6feb285f8e1f699",
+    "src/grampy/text_manifest.py": "277833019d31685e93e37d48a88cb83d6c57aada2afba203857aab1afcadeda9",
     "src/grampy/tracking.py": "aabf8b6c9ca8c4a8d0a671d609b4f0027242c96b4174f361c843f188a62047f9",
     "src/grampy/wire.py": "9ddb2819ea1c3b22fc6aa537ea37da9efe00f76dad30b93f6b04abb5d20e26ff"
   },
-  "source_revision": "3262d7e839f91b2d3a385adccc41fa9968566201"
+  "source_revision": "3bb9e3fc410038a1e15abb0a42ce7d667d799f56"
 }

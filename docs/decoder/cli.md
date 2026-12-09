@@ -52,6 +52,14 @@ dispatches each segment to its matching text decoder, and decodes pictures from
 the MFSK64 segments. Use `--mode MFSK32` or `--mode MFSK64` only to constrain a
 diagnostic or compatibility run to one modulation.
 
+The default `--text-sideband-mode soft_sum` combines AM sideband evidence for
+text decoding. GramPy estimates the carrier automatically and uses two workers
+to measure the tone banks. If the carrier cannot be resolved or the mirrored
+tone band is unusable, GramPy falls back to single-sideband text decoding.
+Use `--text-sideband-mode single` to select that path explicitly,
+`--am-carrier-hz` to supply a fixed offset in Hz from IQ zero, or
+`--text-sideband-workers 1` to measure the two tone banks sequentially.
+
 Run `tools/mfsk-iq-decode --help` for the documented picture-estimation and
 resource-bound controls. Those controls are decoder evaluation settings, not
 general user preferences.

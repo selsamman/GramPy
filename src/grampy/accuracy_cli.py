@@ -8,14 +8,14 @@ from pathlib import Path
 import sys
 
 from .accuracy import (
+    BROADCAST_TEXT_POLICY,
+    LEGACY_FRAMED_TEXT_POLICY,
     align_component_streams,
-    extract_framed_payload,
     load_png_raster,
     load_png_wire_components,
-    normalize_presentation_text,
+    score_broadcast_text,
     score_mode_sequence,
     score_raw_rasters,
-    score_text,
 )
 
 
@@ -26,7 +26,12 @@ def parser() -> argparse.ArgumentParser:
     text = commands.add_parser("text", help="score decoded text against truth")
     text.add_argument("--truth", required=True, type=Path)
     text.add_argument("--decoded", required=True, type=Path)
-    text.add_argument("--decoded-framing", choices=("stx-eot", "none"), default="stx-eot")
+    text.add_argument(
+        "--decoded-framing",
+        choices=("none", "stx-eot"),
+        default="none",
+        help="score all recovered content (default: none) or only complete legacy frames",
+    )
     text.add_argument("--output", required=True, type=Path)
 
     picture = commands.add_parser(
@@ -88,7 +93,7 @@ def parser() -> argparse.ArgumentParser:
 
     summary = commands.add_parser(
         "baseline-summary",
-        help="publish compact reproducibility records from full scorecards",
+        help="publish compact planning records with historical framed text scores",
     )
     summary.add_argument("--score", required=True, action="append", type=Path)
     summary.add_argument("--source-revision", required=True)
@@ -108,20 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "text":
-            reference = normalize_presentation_text(
-                args.truth.read_text(encoding="utf-8")
+            score = score_broadcast_text(
+                args.truth.read_text(encoding="utf-8"),
+                args.decoded.read_text(encoding="utf-8"),
+                decoded_framing=args.decoded_framing,
             )
-            decoded_raw = args.decoded.read_text(encoding="utf-8")
-            if args.decoded_framing == "stx-eot":
-                framed = extract_framed_payload(decoded_raw)
-                decoded_raw = framed.text
-                framing = framed.diagnostics()
-            else:
-                framing = None
-            score = score_text(
-                reference, normalize_presentation_text(decoded_raw)
-            )
-            score["framing_diagnostics"] = framing
         elif args.command == "picture":
             reference, reference_image = load_png_wire_components(str(args.truth))
             decoded, decoded_image = load_png_wire_components(str(args.decoded))
@@ -180,12 +176,10 @@ def _score_fldigi_program(args: argparse.Namespace) -> dict[str, object]:
         text_truth_path = program_root / review["published_draft"]["path"]
         text_truth_status = "draft_pending_pm_review"
     decoded_text = reference_root / "decoded.txt"
-    framed = extract_framed_payload(decoded_text.read_text(encoding="utf-8"))
-    text_result = score_text(
-        normalize_presentation_text(text_truth_path.read_text(encoding="utf-8")),
-        normalize_presentation_text(framed.text),
+    text_result = score_broadcast_text(
+        text_truth_path.read_text(encoding="utf-8"),
+        decoded_text.read_text(encoding="utf-8"),
     )
-    text_result["framing_diagnostics"] = framed.diagnostics()
     text_result["truth_status"] = text_truth_status
 
     decoded_images = sorted(
@@ -348,9 +342,7 @@ def _score_direct_program(args: argparse.Namespace) -> dict[str, object]:
     )
     if review.get("status") != "approved" or not review.get("truth_path"):
         raise ValueError(f"program {args.program}: text truth is not approved")
-    truth_text = normalize_presentation_text(
-        (program_root / review["truth_path"]).read_text(encoding="utf-8")
-    )
+    truth_text = (program_root / review["truth_path"]).read_text(encoding="utf-8")
     acquisition_views = [
         [
             hypothesis
@@ -434,11 +426,7 @@ def _score_direct_program(args: argparse.Namespace) -> dict[str, object]:
     )
     decoded_octets = bytes(event["octet"] for event in text_events)
     decoded_text = decoded_octets.decode("latin-1")
-    framed = extract_framed_payload(decoded_text)
-    text_result = score_text(
-        truth_text, normalize_presentation_text(framed.text)
-    )
-    text_result["framing_diagnostics"] = framed.diagnostics()
+    text_result = score_broadcast_text(truth_text, decoded_text)
     text_result["truth_status"] = "reviewed_truth"
     text_result["composition"] = {
         "policy": "chronological_automatic_events" if automatic else "chronological_fixed_mode_event_merge",
@@ -877,6 +865,13 @@ def _summarize_baseline(args: argparse.Namespace) -> dict[str, object]:
         content = path.read_bytes()
         score = json.loads(content)
         text = score["text"]
+        text_policy = text.get("text_policy", LEGACY_FRAMED_TEXT_POLICY)
+        if text_policy == BROADCAST_TEXT_POLICY:
+            text = text.get("legacy_framed")
+            if not isinstance(text, dict):
+                raise ValueError(f"{path}: scorecard lacks legacy framed text metrics")
+        elif text_policy != LEGACY_FRAMED_TEXT_POLICY:
+            raise ValueError(f"{path}: unsupported scorecard text policy {text_policy!r}")
         pictures = score["picture_summary"]
         acquisition = score.get("acquisition")
         raw_raster = pictures.get("mean_raw_whole_raster")
@@ -972,6 +967,7 @@ def _summarize_baseline(args: argparse.Namespace) -> dict[str, object]:
     program_summaries = _program_summaries(records)
     return {
         "schema": "grampy-compact-baseline.v1",
+        "text_policy": LEGACY_FRAMED_TEXT_POLICY,
         "source_revision": args.source_revision,
         "status": (
             "frozen_session9a_baseline"
@@ -1000,6 +996,9 @@ def _compute_planning_gate(args: argparse.Namespace) -> dict[str, object]:
         "grampy-compact-baseline.v1",
     }:
         raise ValueError("unsupported baseline publication schema")
+    text_policy = baseline.get("text_policy", LEGACY_FRAMED_TEXT_POLICY)
+    if text_policy != LEGACY_FRAMED_TEXT_POLICY:
+        raise ValueError("planning gate requires legacy framed text metrics")
 
     weights = policy["weights"]
     expected_metrics = {"text_accuracy", "picture_event_recall", "pixel_fidelity"}
@@ -1094,6 +1093,7 @@ def _compute_planning_gate(args: argparse.Namespace) -> dict[str, object]:
     passed = computable and aggregate >= threshold and not violations
     return {
         "schema": "grampy-fldigi-gate-result.v1",
+        "text_policy": LEGACY_FRAMED_TEXT_POLICY,
         "policy_id": policy["policy_id"],
         "policy_sha256": hashlib.sha256(policy_bytes).hexdigest(),
         "baseline_sha256": hashlib.sha256(baseline_bytes).hexdigest(),
@@ -1129,6 +1129,8 @@ def _select_gate_records(
 
 def _gate_metrics(record: dict[str, object]) -> dict[str, float]:
     text = record["text"]
+    if text.get("text_policy", LEGACY_FRAMED_TEXT_POLICY) != LEGACY_FRAMED_TEXT_POLICY:
+        raise ValueError("planning gate requires legacy framed text metrics")
     pictures = record["pictures"]
     cer = text.get("cer", text.get("character_error_rate"))
     detected = pictures["detected"]

@@ -17,7 +17,8 @@
       "required": ["version", "configuration"],
       "properties": {
         "version": {"type": "string"},
-        "configuration": {"type": "object"}
+        "configuration": {"type": "object"},
+        "am_carrier_estimation": {"type": "object"}
       }
     },
     "input": {

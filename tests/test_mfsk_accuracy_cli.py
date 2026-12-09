@@ -67,29 +67,32 @@ class AccuracyCliTests(unittest.TestCase):
             self.assertEqual(result["decoder_reference_id"], "fldigi-recent")
             self.assertEqual(result["text"]["character_error_rate"], 0)
 
-    def test_text_command_writes_framing_diagnostics(self) -> None:
+    def test_text_command_scores_all_content_by_default_and_can_use_legacy_frames(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             (root / "truth.txt").write_text("one two\n")
             (root / "decoded.txt").write_text("noise\x02one\r\ntwo\x04tail")
             output = root / "score.json"
-            self.assertEqual(
-                main(
-                    [
-                        "text",
-                        "--truth",
-                        str(root / "truth.txt"),
-                        "--decoded",
-                        str(root / "decoded.txt"),
-                        "--output",
-                        str(output),
-                    ]
-                ),
-                0,
-            )
+            command = [
+                "text",
+                "--truth", str(root / "truth.txt"),
+                "--decoded", str(root / "decoded.txt"),
+                "--output", str(output),
+            ]
+            self.assertEqual(main(command), 0)
             result = json.loads(output.read_text())
-            self.assertTrue(result["exact"])
+            self.assertFalse(result["exact"])
+            self.assertEqual(result["reference_coverage"], 1)
+            self.assertEqual(result["insertions"], 9)
             self.assertEqual(result["framing_diagnostics"]["frame_count"], 1)
+            self.assertEqual(main([*command, "--decoded-framing", "none"]), 0)
+            self.assertEqual(json.loads(output.read_text()), result)
+            self.assertEqual(main([*command, "--decoded-framing", "stx-eot"]), 0)
+            legacy = json.loads(output.read_text())
+            self.assertEqual(legacy.pop("text_policy"), "legacy-stx-eot-v1")
+            self.assertEqual(legacy.pop("framing_diagnostics"), result["framing_diagnostics"])
+            self.assertTrue(legacy["exact"])
+            self.assertEqual(legacy, result["legacy_framed"])
 
     def test_picture_command_scores_identical_png(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -127,7 +130,12 @@ class AccuracyCliTests(unittest.TestCase):
             )
             (program / "transmissions").mkdir()
             (program / "transmissions" / "test.json").write_text(
-                json.dumps({"benchmark_role": "test"})
+                json.dumps(
+                    {
+                        "benchmark_role": "test",
+                        "fldigi_reference": {"decoder": "fldigi", "version": "test"},
+                    }
+                )
             )
             truth_image = program / "truth" / "images" / "001-test.png"
             Image.new("RGB", (3, 2), (10, 20, 30)).save(truth_image)
@@ -311,7 +319,7 @@ class AccuracyCliTests(unittest.TestCase):
             automatic = write_manifest(
                 "auto",
                 [(1, 2), (2, ord("o")), (3, ord("n")), (4, ord("e")),
-                 (5, ord(" ")), (6, ord("t")), (7, ord("w")), (7, ord("o")), (8, 4)],
+                 (5, ord(" ")), (6, ord("t")), (7, ord("w")), (7, ord("o"))],
                 picture_color=(10, 20, 30),
             )
             self.assertEqual(main([
@@ -321,6 +329,7 @@ class AccuracyCliTests(unittest.TestCase):
             automatic_score = json.loads(output.read_text())
             self.assertEqual(automatic_score["execution_composition"]["status"], "single_pass_automatic")
             self.assertTrue(automatic_score["text"]["exact"])
+            self.assertEqual(automatic_score["text"]["legacy_framed"]["reference_coverage"], 0)
             self.assertEqual(automatic_score["picture_summary"]["detected"], 1)
             self.assertEqual(automatic_score["pictures"][0]["pixel_score"]["aligned_mean_absolute_error_255"], 0)
             self.assertEqual(automatic_score["operations"]["combined"]["wall_seconds_serial"], 2.0)
@@ -342,8 +351,28 @@ class AccuracyCliTests(unittest.TestCase):
                 ],
                 0,
             )
+            reference = corpus / "references" / "test" / "fldigi-4.2.06"
+            reference.mkdir(parents=True)
+            decoded = reference / "decoded.txt"
+            decoded.write_text("\x02one two")
+            self.assertEqual(main([
+                "program-fldigi", "--corpus", str(corpus), "--program", "1",
+                "--transmission", "test", "--output", str(output),
+            ]), 0)
+            fldigi_text = json.loads(output.read_text())["text"]
+            self.assertEqual(main([
+                "text", "--truth", str(program / "truth" / "text.txt"),
+                "--decoded", str(decoded), "--output", str(output),
+            ]), 0)
+            standalone_text = json.loads(output.read_text())
+            self.assertEqual(
+                fldigi_text, {**standalone_text, "truth_status": "reviewed_truth"}
+            )
+            direct_text = automatic_score["text"]
+            direct_text.pop("composition")
+            self.assertEqual(direct_text, fldigi_text)
 
-    def test_baseline_summary_retains_hash_and_headline_metrics(self) -> None:
+    def test_baseline_summary_retains_hash_and_legacy_planning_metrics(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             score = root / "score.json"
@@ -404,6 +433,18 @@ class AccuracyCliTests(unittest.TestCase):
                     }
                 )
             )
+            revised_score = root / "revised-score.json"
+            revised = json.loads(score.read_text())
+            revised["transmission_id"] = "tx2"
+            framed = revised["text"]
+            revised["text"] = {
+                **framed,
+                "text_policy": "unframed-content-v1",
+                "character_error_rate": 0.0,
+                "reference_coverage": 1.0,
+                "legacy_framed": framed,
+            }
+            revised_score.write_text(json.dumps(revised))
             output = root / "summary.json"
             self.assertEqual(
                 main(
@@ -411,6 +452,8 @@ class AccuracyCliTests(unittest.TestCase):
                         "baseline-summary",
                         "--score",
                         str(score),
+                        "--score",
+                        str(revised_score),
                         "--source-revision",
                         "abc123",
                         "--output",
@@ -421,11 +464,14 @@ class AccuracyCliTests(unittest.TestCase):
             )
             result = json.loads(output.read_text())
             self.assertEqual(result["source_revision"], "abc123")
-            self.assertEqual(result["scorecard_count"], 1)
+            self.assertEqual(result["text_policy"], "legacy-stx-eot-v1")
+            self.assertEqual(result["scorecard_count"], 2)
             self.assertEqual(len(result["records"][0]["scorecard_sha256"]), 64)
+            self.assertEqual(result["records"][1]["text"], result["records"][0]["text"])
             self.assertEqual(len(result["program_summaries"]), 1)
             self.assertEqual(len(result["decoder_summaries"]), 1)
             decoder = result["decoder_summaries"][0]
+            self.assertEqual(decoder["text_character_error_rate"], 0.2)
             self.assertEqual(decoder["raw_image_mae_255"], 3.0)
             self.assertEqual(
                 decoder["maximum_absolute_alignment_offset_components"], 4
@@ -496,25 +542,23 @@ class AccuracyCliTests(unittest.TestCase):
                 )
             )
             output = root / "gate.json"
-            self.assertEqual(
-                main(
-                    [
-                        "planning-gate",
-                        "--baseline",
-                        str(baseline),
-                        "--policy",
-                        str(policy),
-                        "--output",
-                        str(output),
-                    ]
-                ),
-                0,
-            )
+            command = [
+                "planning-gate",
+                "--baseline", str(baseline),
+                "--policy", str(policy),
+                "--output", str(output),
+            ]
+            self.assertEqual(main(command), 0)
             result = json.loads(output.read_text())
+            self.assertEqual(result["text_policy"], "legacy-stx-eot-v1")
             self.assertTrue(result["computable"])
             self.assertTrue(result["passed"])
             self.assertEqual(len(result["programs"]), 1)
             self.assertEqual(result["receiver_subsets"][0]["receiver_family"], "airspy")
+            mixed = json.loads(baseline.read_text())
+            mixed["records"][0]["text"]["text_policy"] = "unframed-content-v1"
+            baseline.write_text(json.dumps(mixed))
+            self.assertEqual(main(command), 1)
 
     def test_planning_gate_is_not_computable_with_an_unpaired_case(self) -> None:
         with tempfile.TemporaryDirectory() as name:

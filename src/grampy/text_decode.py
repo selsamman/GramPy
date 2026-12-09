@@ -2,13 +2,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+from itertools import islice
 import json
 import math
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Iterator
 
 import numpy as np
 
+from .sideband import (
+    am_carrier_frequency_at,
+    mirrored_tone_frequencies,
+    observe_tone_banks,
+    validate_text_sideband_options,
+)
 from .tracking import ClockAnchor, ClockTrack, FrequencyAnchor, FrequencyTrack
 from .stateful_text import plan_text_epochs
 from .wire import (
@@ -20,6 +27,9 @@ from .wire import (
 )
 
 MAX_SERIALIZED_TRACE_SYMBOLS = 4096
+SIDEBAND_BLOCK_SYMBOLS = 256
+WINNER_RUNNER_UP_MARGIN_MIN = math.log(1.08)
+WINNER_NOISE_MARGIN_MIN = math.log(1.8)
 
 
 @dataclass(frozen=True)
@@ -200,11 +210,29 @@ def decode_mfsk_text(
     center_hint_hz: float | None = None,
     persistent_tone_policy: str = "measure",
     fit_transition_clock: bool = False,
+    text_sideband_mode: str = "single",
+    am_carrier_hz: float | None = None,
+    text_sideband_workers: int = 1,
+    am_carrier_track: list[dict[str, int | float]] | None = None,
 ) -> MFSKTextDecode:
     if mode not in {"MFSK32", "MFSK64"}:
         raise ValueError(f"unsupported MFSK text mode: {mode}")
     if persistent_tone_policy not in {"measure", "suppress"}:
         raise ValueError("unsupported persistent tone policy")
+    am_carrier_track = validate_text_sideband_options(
+        text_sideband_mode, am_carrier_hz, text_sideband_workers,
+        am_carrier_track=am_carrier_track, sample_rate=sample_rate,
+    )
+    sideband_options = (
+        {
+            "text_sideband_mode": text_sideband_mode,
+            "am_carrier_hz": float(am_carrier_hz),
+            "text_sideband_workers": text_sideband_workers,
+            "am_carrier_track": am_carrier_track,
+        }
+        if text_sideband_mode != "single"
+        else {}
+    )
     symbol_rate = 31.25 if mode == "MFSK32" else 62.5
     tone_spacing_hz = symbol_rate
     if not math.isclose(sample_rate / symbol_rate, round(sample_rate / symbol_rate), abs_tol=1e-9):
@@ -263,16 +291,16 @@ def decode_mfsk_text(
             ) * samples_per_symbol
             if first_symbol + samples_per_symbol <= active_start:
                 first_symbol += samples_per_symbol
-        coarse_energies = _observe_tones(
-            samples,
-            first_symbol,
-            active_stop,
-            sample_rate,
-            center_candidate,
-            samples_per_symbol,
-            tone_spacing_hz,
+        observe_coarse = _observe_coarse_sidebands if sideband_options else _observe_tones
+        coarse_energies = observe_coarse(
+            samples, first_symbol, active_stop, sample_rate, center_candidate,
+            samples_per_symbol, tone_spacing_hz, **sideband_options,
+            **({"input_start": input_start} if sideband_options else {}),
         )
         coarse_log_metrics = _log_tone_metrics(coarse_energies)
+        coarse_erased = (
+            _tone_metric_quality(coarse_log_metrics)[2] if sideband_options else None
+        )
         acquisition_document = {
             "mode": mode,
             "center_hz": center_candidate,
@@ -300,6 +328,7 @@ def decode_mfsk_text(
                 first_symbol,
                 input_start,
                 samples_per_symbol,
+                erased=coarse_erased,
                 retain_trace=trace_level in {"events", "full"},
                 persistent_tone_policy=persistent_tone_policy,
             )
@@ -356,6 +385,8 @@ def decode_mfsk_text(
         frequency_track=frequency_track,
         clock_track=clock_track,
         tone_spacing_hz=tone_spacing_hz,
+        **({**sideband_options, "retain_primary": fit_transition_clock}
+           if sideband_options else {}),
     )
     tracked_candidates = []
     for candidate_orientation in candidates:
@@ -409,12 +440,23 @@ def decode_mfsk_text(
                 ),
                 tracked_selected,
             )
-            unusable = np.asarray(tracked["erased"][:training_stop]).copy()
-            persistence = np.asarray(
-                timing_candidate["persistence"]["persistent_competitor"][
-                    :training_stop
+            if sideband_options:
+                timing_metrics = tracked["primary_log_metrics"][:training_stop]
+                unusable = tracked["primary_erased"][:training_stop].copy()
+                primary_logical = (
+                    timing_metrics if orientation == "normal" else timing_metrics[:, ::-1]
+                )
+                persistence = _measure_persistent_tones(primary_logical)[
+                    "persistent_competitor"
                 ]
-            )
+            else:
+                timing_metrics = tracked["log_metrics"][:training_stop]
+                unusable = np.asarray(tracked["erased"][:training_stop]).copy()
+                persistence = np.asarray(
+                    timing_candidate["persistence"]["persistent_competitor"][
+                        :training_stop
+                    ]
+                )
             unusable |= persistence
             (
                 transition_clock,
@@ -427,7 +469,7 @@ def decode_mfsk_text(
                 frequency_track=frequency_track,
                 provisional_clock=clock_track,
                 tone_spacing_hz=tone_spacing_hz,
-                log_metrics=tracked["log_metrics"][:training_stop],
+                log_metrics=timing_metrics,
                 intervals=tracked["intervals"][:training_stop],
                 erased=unusable,
             )
@@ -561,6 +603,13 @@ def decode_mfsk_text(
             "invalid_count": sum(event["octet"] is None for event in events),
         },
     }
+    if sideband_options:
+        trace["tone_evidence"]["sideband"] = {
+            "mode": text_sideband_mode,
+            "am_carrier_hz": sideband_options["am_carrier_hz"],
+        }
+        if am_carrier_track is not None:
+            trace["tone_evidence"]["sideband"]["am_carrier_track"] = am_carrier_track
     if trace_level in {"events", "full"}:
         retained_symbols = min(
             len(selected["tone_rows"]), MAX_SERIALIZED_TRACE_SYMBOLS
@@ -1137,6 +1186,75 @@ def _observe_tones(
     )
 
 
+def _observe_coarse_sidebands(
+    samples: np.ndarray,
+    start: int,
+    stop: int,
+    sample_rate: float,
+    center_hz: float,
+    samples_per_symbol: int,
+    tone_spacing_hz: float,
+    *,
+    text_sideband_mode: str,
+    am_carrier_hz: float,
+    text_sideband_workers: int,
+    am_carrier_track: list[dict[str, int | float]] | None = None,
+    input_start: int = 0,
+) -> np.ndarray:
+    primary_frequencies = center_hz + (np.arange(16) - 7.5) * tone_spacing_hz
+    if am_carrier_track is None:
+        mirrored_frequencies = mirrored_tone_frequencies(
+            primary_frequencies, am_carrier_hz, sample_rate
+        )
+    else:
+        am_carrier_track = validate_text_sideband_options(
+            text_sideband_mode, am_carrier_hz, text_sideband_workers,
+            am_carrier_track=am_carrier_track, sample_rate=sample_rate,
+        )
+        mirrored_tone_frequencies(
+            primary_frequencies,
+            np.asarray([anchor["carrier_hz"] for anchor in am_carrier_track]),
+            sample_rate,
+        )
+    time_axis = np.arange(samples_per_symbol) / sample_rate
+    block_samples = SIDEBAND_BLOCK_SYMBOLS * samples_per_symbol
+    complete_stop = stop - (stop - start) % samples_per_symbol
+    energies = np.empty((max(0, complete_stop - start) // samples_per_symbol, 16))
+    for block_start in range(start, complete_stop, block_samples):
+        block_stop = min(complete_stop, block_start + block_samples)
+        rows = samples[block_start:block_stop].reshape(-1, samples_per_symbol)
+        if am_carrier_track is not None:
+            midpoints = (
+                input_start + block_start + samples_per_symbol // 2
+                + np.arange(len(rows)) * samples_per_symbol
+            )
+            carrier_hz = am_carrier_frequency_at(midpoints, am_carrier_hz, am_carrier_track)
+            mirrored_frequencies = mirrored_tone_frequencies(
+                primary_frequencies, carrier_hz, sample_rate
+            )
+
+        def observe(frequencies: np.ndarray) -> np.ndarray:
+            bank = frequencies
+            bank_rows = rows
+            if frequencies.ndim == 2:
+                # Every mirrored tone moves by the same amount in each row.
+                # Shift the IQ once per symbol and reuse a single oscillator bank.
+                bank = frequencies[0]
+                shifts = frequencies[:, :1] - bank[0]
+                bank_rows = rows * np.exp(-2j * np.pi * shifts * time_axis)
+            oscillators = np.exp(-2j * np.pi * bank[:, None] * time_axis)
+            return np.abs(bank_rows @ oscillators.T) ** 2
+
+        primary, mirrored = observe_tone_banks(
+            observe, primary_frequencies, mirrored_frequencies, text_sideband_workers
+        )
+        row_start = (block_start - start) // samples_per_symbol
+        energies[row_start : row_start + len(rows)] = _fuse_sideband_energies(
+            primary, mirrored, text_sideband_mode
+        )
+    return energies
+
+
 def _observe_selected(
     samples: np.ndarray,
     indices: np.ndarray,
@@ -1162,6 +1280,46 @@ def _log_tone_metrics(energies: np.ndarray) -> np.ndarray:
     """Convert correlator energies to comparable normalized log metrics."""
     raw = np.log(np.asarray(energies, dtype=np.float64) + 1e-30)
     return raw - _logsumexp_rows(raw)
+
+
+def _tone_metric_contrast(
+    log_metrics: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ordered = np.sort(log_metrics, axis=1)
+    runner_up_margin = ordered[:, -1] - ordered[:, -2]
+    noise_log_metric = np.median(log_metrics, axis=1)
+    noise_margin = ordered[:, -1] - noise_log_metric
+    return runner_up_margin, noise_margin, noise_log_metric
+
+
+def _tone_metric_quality(
+    log_metrics: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    margin, noise_margin, noise_log_metric = _tone_metric_contrast(log_metrics)
+    # A neutral LLR is preferable when the comb is flat or noise-like.
+    erased = (margin < WINNER_RUNNER_UP_MARGIN_MIN) | (
+        noise_margin < WINNER_NOISE_MARGIN_MIN
+    )
+    return margin, noise_log_metric, erased
+
+
+def _fuse_sideband_energies(
+    primary: np.ndarray, mirrored: np.ndarray, mode: str
+) -> np.ndarray:
+    if mode == "soft_sum":
+        primary_noise = np.maximum(np.median(primary, axis=1, keepdims=True), 1e-30)
+        mirrored_noise = np.maximum(np.median(mirrored, axis=1, keepdims=True), 1e-30)
+        return primary / primary_noise + mirrored / mirrored_noise
+
+    def contrast(energies: np.ndarray) -> np.ndarray:
+        margin, noise_margin, _ = _tone_metric_contrast(_log_tone_metrics(energies))
+        return np.minimum(
+            margin - WINNER_RUNNER_UP_MARGIN_MIN,
+            noise_margin - WINNER_NOISE_MARGIN_MIN,
+        )
+
+    select_mirrored = contrast(mirrored) > contrast(primary)
+    return np.where(select_mirrored[:, None], mirrored, primary)
 
 
 def _frequency_track_from_measurements(
@@ -1548,41 +1706,71 @@ def _observe_tracked_tones(
     frequency_track: FrequencyTrack,
     clock_track: ClockTrack,
     tone_spacing_hz: float,
+    text_sideband_mode: str = "single",
+    am_carrier_hz: float | None = None,
+    text_sideband_workers: int = 1,
+    retain_primary: bool = False,
+    am_carrier_track: list[dict[str, int | float]] | None = None,
 ) -> dict[str, Any]:
-    energies: list[np.ndarray] = []
     intervals: list[tuple[int, int]] = []
-    symbol = 0
-    while True:
-        absolute_start, absolute_stop = clock_track.interval(symbol)
-        if absolute_stop > input_stop:
-            break
-        local_start = absolute_start - input_start
-        local_stop = absolute_stop - input_start
-        if local_start < 0:
-            symbol += 1
-            continue
-        energies.append(
-            _observe_tracked_tone_row(
-                samples[local_start:local_stop],
-                absolute_start=absolute_start,
-                absolute_stop=absolute_stop,
-                sample_rate=sample_rate,
-                frequency_track=frequency_track,
-                tone_spacing_hz=tone_spacing_hz,
-            )
+    complete_intervals = (
+        interval for interval in _tracked_intervals(clock_track, 0, input_stop)
+        if interval[0] >= input_start
+    )
+    primary_evidence = {}
+    if text_sideband_mode != "single" or am_carrier_track is not None:
+        am_carrier_track = validate_text_sideband_options(
+            text_sideband_mode, am_carrier_hz, text_sideband_workers,
+            am_carrier_track=am_carrier_track, sample_rate=sample_rate,
         )
-        intervals.append((absolute_start, absolute_stop))
-        symbol += 1
-    if not energies:
-        raise ValueError("tracked symbol clock produced no complete intervals")
-    log_metrics = _log_tone_metrics(np.asarray(energies))
-    ordered = np.sort(log_metrics, axis=1)
-    margin = ordered[:, -1] - ordered[:, -2]
-    noise_log_metric = np.median(log_metrics, axis=1)
-    winner_over_noise = ordered[:, -1] - noise_log_metric
-    # Deliberately conservative, uncalibrated first policy. A neutral LLR is
-    # preferable to asserting a winner when the comb is flat or noise-like.
-    erased = (margin < math.log(1.08)) | (winner_over_noise < math.log(1.8))
+    if text_sideband_mode == "single":
+        energies = []
+        for absolute_start, absolute_stop in complete_intervals:
+            energies.append(
+                _observe_tracked_tone_row(
+                    samples[absolute_start - input_start : absolute_stop - input_start],
+                    absolute_start=absolute_start,
+                    absolute_stop=absolute_stop,
+                    sample_rate=sample_rate,
+                    frequency_track=frequency_track,
+                    tone_spacing_hz=tone_spacing_hz,
+                )
+            )
+            intervals.append((absolute_start, absolute_stop))
+        if not intervals:
+            raise ValueError("tracked symbol clock produced no complete intervals")
+        log_metrics = _log_tone_metrics(np.asarray(energies))
+    else:
+        metric_blocks = []
+        primary_blocks = []
+        for block, metrics, primary in _observe_tracked_sideband_blocks(
+            samples,
+            input_start=input_start,
+            intervals=complete_intervals,
+            sample_rate=sample_rate,
+            frequency_track=frequency_track,
+            tone_spacing_hz=tone_spacing_hz,
+            text_sideband_mode=text_sideband_mode,
+            am_carrier_hz=float(am_carrier_hz),
+            text_sideband_workers=text_sideband_workers,
+            retain_primary=retain_primary,
+            am_carrier_track=am_carrier_track,
+        ):
+            intervals.extend(block)
+            metric_blocks.append(metrics)
+            if primary is not None:
+                primary_blocks.append(primary)
+        if not intervals:
+            raise ValueError("tracked symbol clock produced no complete intervals")
+        log_metrics = np.concatenate(metric_blocks)
+        if retain_primary:
+            primary_metrics = np.concatenate(primary_blocks)
+            primary_evidence = {
+                "primary_log_metrics": primary_metrics,
+                "primary_erased": _tone_metric_quality(primary_metrics)[2],
+            }
+
+    margin, noise_log_metric, erased = _tone_metric_quality(log_metrics)
     return {
         "log_metrics": log_metrics,
         "intervals": intervals,
@@ -1590,10 +1778,65 @@ def _observe_tracked_tones(
         "noise_log_metric": noise_log_metric,
         "erased": erased,
         "erasure_policy": {
-            "winner_runner_up_margin_min_nats": math.log(1.08),
-            "winner_noise_ratio_min_nats": math.log(1.8),
+            "winner_runner_up_margin_min_nats": WINNER_RUNNER_UP_MARGIN_MIN,
+            "winner_noise_ratio_min_nats": WINNER_NOISE_MARGIN_MIN,
         },
+        **primary_evidence,
     }
+
+
+def _tracked_intervals(
+    clock_track: ClockTrack, first_symbol: int, input_stop: int
+) -> Iterator[tuple[int, int]]:
+    symbol = first_symbol
+    while True:
+        interval = clock_track.interval(symbol)
+        if interval[1] > input_stop:
+            return
+        yield interval
+        symbol += 1
+
+
+def _observe_tracked_sideband_blocks(
+    samples: np.ndarray,
+    *,
+    input_start: int,
+    intervals: Iterable[tuple[int, int]],
+    sample_rate: float,
+    frequency_track: FrequencyTrack,
+    tone_spacing_hz: float,
+    text_sideband_mode: str,
+    am_carrier_hz: float,
+    text_sideband_workers: int,
+    retain_primary: bool,
+    am_carrier_track: list[dict[str, int | float]] | None = None,
+) -> Iterator[tuple[list[tuple[int, int]], np.ndarray, np.ndarray | None]]:
+    iterator = iter(intervals)
+    tone_offsets = (np.arange(16) - 7.5) * tone_spacing_hz
+    while block := list(islice(iterator, SIDEBAND_BLOCK_SYMBOLS)):
+        midpoints = np.asarray([(start + stop) // 2 for start, stop in block])
+        centers = np.asarray(frequency_track.center_at(midpoints))
+        primary_frequencies = centers[:, None] + tone_offsets
+        carrier_hz = am_carrier_frequency_at(midpoints, am_carrier_hz, am_carrier_track)
+        mirrored_frequencies = mirrored_tone_frequencies(
+            primary_frequencies, carrier_hz, sample_rate
+        )
+        if block[0][0] < input_start or block[-1][1] > input_start + len(samples):
+            raise ValueError("tracked tone block does not match its source intervals")
+        rows = [samples[start - input_start : stop - input_start] for start, stop in block]
+
+        def observe(frequencies: np.ndarray) -> np.ndarray:
+            return np.asarray([
+                _correlate_tracked_tone_row(row, sample_rate, tone_frequencies)
+                for row, tone_frequencies in zip(rows, frequencies)
+            ])
+
+        primary, mirrored = observe_tone_banks(
+            observe, primary_frequencies, mirrored_frequencies, text_sideband_workers
+        )
+        energies = _fuse_sideband_energies(primary, mirrored, text_sideband_mode)
+        primary_metrics = _log_tone_metrics(primary) if retain_primary else None
+        yield block, _log_tone_metrics(energies), primary_metrics
 
 
 @dataclass(frozen=True)
@@ -1604,6 +1847,8 @@ class StatefulToneObservation:
     winner_runner_up_margin_nats: float
     noise_log_metric: float
     erased: bool
+    primary_log_metrics: tuple[float, ...] | None = None
+    primary_erased: bool | None = None
 
 
 class FixedTrackToneObserver:
@@ -1618,13 +1863,40 @@ class FixedTrackToneObserver:
         frequency_track: FrequencyTrack,
         clock_track: ClockTrack,
         tone_spacing_hz: float,
+        text_sideband_mode: str = "single",
+        am_carrier_hz: float | None = None,
+        text_sideband_workers: int = 1,
+        am_carrier_track: list[dict[str, int | float]] | None = None,
     ) -> None:
         if sample_rate <= 0 or tone_spacing_hz <= 0:
             raise ValueError("tone observer rates must be positive")
+        self._am_carrier_track = validate_text_sideband_options(
+            text_sideband_mode, am_carrier_hz, text_sideband_workers,
+            am_carrier_track=am_carrier_track, sample_rate=sample_rate,
+        )
         self.sample_rate = float(sample_rate)
         self.frequency_track = frequency_track
         self.clock_track = clock_track
         self.tone_spacing_hz = float(tone_spacing_hz)
+        self.text_sideband_mode = text_sideband_mode
+        self.am_carrier_hz = None if am_carrier_hz is None else float(am_carrier_hz)
+        self.text_sideband_workers = text_sideband_workers
+        if self.text_sideband_mode != "single":
+            carrier_hz = float(self.am_carrier_hz)
+            centers = np.asarray([anchor.center_hz for anchor in frequency_track.anchors])
+            if self._am_carrier_track is not None:
+                # Both tracks are linear between the union of their anchors.
+                # Check mirror geometry there before correlating symbol rows.
+                positions = np.unique([
+                    *(anchor.input_sample for anchor in frequency_track.anchors),
+                    *(anchor["input_sample"] for anchor in self._am_carrier_track),
+                ])
+                centers = np.asarray(frequency_track.center_at(positions))
+                carrier_hz = am_carrier_frequency_at(
+                    positions, carrier_hz, self._am_carrier_track
+                )
+            frequencies = centers[:, None] + (np.arange(16) - 7.5) * self.tone_spacing_hz
+            mirrored_tone_frequencies(frequencies, carrier_hz, self.sample_rate)
         self._next_symbol = 0
         self._buffer_start: int | None = None
         self._buffer = np.empty(0, dtype=np.complex128)
@@ -1643,6 +1915,12 @@ class FixedTrackToneObserver:
     def maximum_retained_samples(self) -> int:
         return self._maximum_retained_samples
 
+    @property
+    def am_carrier_track(self) -> list[dict[str, int | float]] | None:
+        if self._am_carrier_track is None:
+            return None
+        return [anchor.copy() for anchor in self._am_carrier_track]
+
     def push(
         self, samples: np.ndarray, *, input_start: int
     ) -> tuple[StatefulToneObservation, ...]:
@@ -1658,12 +1936,27 @@ class FixedTrackToneObserver:
             self._buffer = np.concatenate((self._buffer, values))
         self._expected_input_start = input_start + len(values)
 
+        buffer_stop = self._buffer_start + len(self._buffer)
+        if self.text_sideband_mode == "single":
+            observations = self._push_single_sideband(buffer_stop)
+        else:
+            observations = self._push_combined_sidebands(buffer_stop)
+
+        next_start, _ = self.clock_track.interval(self._next_symbol)
+        discard_stop = min(max(next_start, self._buffer_start), buffer_stop)
+        discard = discard_stop - self._buffer_start
+        if discard:
+            self._buffer = self._buffer[discard:].copy()
+            self._buffer_start = discard_stop
+        self._maximum_retained_samples = max(
+            self._maximum_retained_samples, len(self._buffer)
+        )
+        return tuple(observations)
+
+    def _push_single_sideband(self, buffer_stop: int) -> list[StatefulToneObservation]:
         observations: list[StatefulToneObservation] = []
         while True:
-            absolute_start, absolute_stop = self.clock_track.interval(
-                self._next_symbol
-            )
-            buffer_stop = self._buffer_start + len(self._buffer)
+            absolute_start, absolute_stop = self.clock_track.interval(self._next_symbol)
             if absolute_stop <= self._buffer_start:
                 self._next_symbol += 1
                 continue
@@ -1693,23 +1986,54 @@ class FixedTrackToneObserver:
                     winner_runner_up_margin_nats=margin,
                     noise_log_metric=noise,
                     erased=(
-                        margin < math.log(1.08)
-                        or ordered[-1] - noise < math.log(1.8)
+                        margin < WINNER_RUNNER_UP_MARGIN_MIN
+                        or ordered[-1] - noise < WINNER_NOISE_MARGIN_MIN
                     ),
                 )
             )
             self._next_symbol += 1
+        return observations
 
-        next_start, _ = self.clock_track.interval(self._next_symbol)
-        discard_stop = min(max(next_start, self._buffer_start), buffer_stop)
-        discard = discard_stop - self._buffer_start
-        if discard:
-            self._buffer = self._buffer[discard:].copy()
-            self._buffer_start = discard_stop
-        self._maximum_retained_samples = max(
-            self._maximum_retained_samples, len(self._buffer)
-        )
-        return tuple(observations)
+    def _push_combined_sidebands(self, buffer_stop: int) -> list[StatefulToneObservation]:
+        while True:
+            start, stop = self.clock_track.interval(self._next_symbol)
+            if stop > self._buffer_start:
+                break
+            self._next_symbol += 1
+        if start < self._buffer_start:
+            raise ValueError("tone observer is missing required symbol history")
+
+        observations = []
+        for intervals, metrics, primary in _observe_tracked_sideband_blocks(
+            self._buffer,
+            input_start=self._buffer_start,
+            intervals=_tracked_intervals(self.clock_track, self._next_symbol, buffer_stop),
+            sample_rate=self.sample_rate,
+            frequency_track=self.frequency_track,
+            tone_spacing_hz=self.tone_spacing_hz,
+            text_sideband_mode=self.text_sideband_mode,
+            am_carrier_hz=float(self.am_carrier_hz),
+            text_sideband_workers=self.text_sideband_workers,
+            retain_primary=True,
+            am_carrier_track=self._am_carrier_track,
+        ):
+            margin, noise, erased = _tone_metric_quality(metrics)
+            primary_erased = _tone_metric_quality(primary)[2]
+            for row, interval in enumerate(intervals):
+                observations.append(
+                    StatefulToneObservation(
+                        symbol_index=self._next_symbol,
+                        input_interval=interval,
+                        log_metrics=tuple(float(value) for value in metrics[row]),
+                        winner_runner_up_margin_nats=float(margin[row]),
+                        noise_log_metric=float(noise[row]),
+                        erased=bool(erased[row]),
+                        primary_log_metrics=tuple(float(value) for value in primary[row]),
+                        primary_erased=bool(primary_erased[row]),
+                    )
+                )
+                self._next_symbol += 1
+        return observations
 
     def skip(self, *, input_start: int, input_stop: int) -> None:
         """Advance an established clock across a known non-text interval."""
@@ -1729,7 +2053,7 @@ class FixedTrackToneObserver:
             self._next_symbol += 1
 
     def checkpoint(self) -> dict[str, Any]:
-        return {
+        checkpoint = {
             "schema": self.SCHEMA,
             "configuration_digest": self._configuration_digest(),
             "next_symbol": self._next_symbol,
@@ -1739,6 +2063,9 @@ class FixedTrackToneObserver:
             "expected_input_start": self._expected_input_start,
             "maximum_retained_samples": self._maximum_retained_samples,
         }
+        if self._am_carrier_track is not None:
+            checkpoint["am_carrier_track"] = self.am_carrier_track
+        return checkpoint
 
     @classmethod
     def restore(
@@ -1749,6 +2076,10 @@ class FixedTrackToneObserver:
         frequency_track: FrequencyTrack,
         clock_track: ClockTrack,
         tone_spacing_hz: float,
+        text_sideband_mode: str = "single",
+        am_carrier_hz: float | None = None,
+        text_sideband_workers: int = 1,
+        am_carrier_track: list[dict[str, int | float]] | None = None,
     ) -> FixedTrackToneObserver:
         if checkpoint.get("schema") != cls.SCHEMA:
             raise ValueError("unsupported fixed-track observer checkpoint")
@@ -1757,8 +2088,15 @@ class FixedTrackToneObserver:
             frequency_track=frequency_track,
             clock_track=clock_track,
             tone_spacing_hz=tone_spacing_hz,
+            text_sideband_mode=text_sideband_mode,
+            am_carrier_hz=am_carrier_hz,
+            text_sideband_workers=text_sideband_workers,
+            am_carrier_track=am_carrier_track,
         )
-        if checkpoint.get("configuration_digest") != instance._configuration_digest():
+        if (
+            checkpoint.get("configuration_digest") != instance._configuration_digest()
+            or checkpoint.get("am_carrier_track") != instance._am_carrier_track
+        ):
             raise ValueError("fixed-track observer configuration changed")
         real = checkpoint.get("buffer_real")
         imag = checkpoint.get("buffer_imag")
@@ -1796,6 +2134,13 @@ class FixedTrackToneObserver:
             "frequency_track": self.frequency_track.to_dict(),
             "clock_track": self.clock_track.to_dict(),
         }
+        if self.text_sideband_mode != "single":
+            document["text_sideband"] = {
+                "mode": self.text_sideband_mode,
+                "am_carrier_hz": self.am_carrier_hz,
+            }
+            if self._am_carrier_track is not None:
+                document["text_sideband"]["am_carrier_track"] = self._am_carrier_track
         encoded = json.dumps(
             document, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
@@ -1817,7 +2162,13 @@ def _observe_tracked_tone_row(
     midpoint = (absolute_start + absolute_stop) // 2
     center_hz = frequency_track.center_at(midpoint)
     frequencies = center_hz + (np.arange(16) - 7.5) * tone_spacing_hz
-    time_axis = np.arange(count, dtype=np.float64) / sample_rate
+    return _correlate_tracked_tone_row(samples, sample_rate, frequencies)
+
+
+def _correlate_tracked_tone_row(
+    samples: np.ndarray, sample_rate: float, frequencies: np.ndarray
+) -> np.ndarray:
+    time_axis = np.arange(len(samples), dtype=np.float64) / sample_rate
     oscillator = np.exp(-2j * np.pi * frequencies[:, None] * time_axis)
     return np.abs(np.asarray(samples) @ oscillator.T) ** 2
 
