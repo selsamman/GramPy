@@ -1,0 +1,120 @@
+{
+  "baseline": "d864b1276582f28bcb27d257fb22c158a3372f68",
+  "broadcast_gate": {
+    "failures": [],
+    "human_review_required": false,
+    "passed": true,
+    "picture_mae_increases": [],
+    "text_output_increases": []
+  },
+  "changed_decoder_sha256": {
+    "src/grampy/acquisition.py": "01e50e332b3c9a945eadbecc4254e7b1927fdb39fc15390800e3d897e95f90ac",
+    "src/grampy/burst_timing.py": "cdfae67f67c3e740ea27437ba2027a14492796065a26fb5fc1b8c07dad3aaf5d",
+    "src/grampy/pipeline.py": "b67172f105947ef84f233f56f877fa727e494b996e9583d213eff1a92eeb6c0e",
+    "src/grampy/rsid.py": "7507b454bb63aaddd403b1360101fa4b63043df7201e043eb284afb9d50b2187",
+    "src/grampy/rsid_recovery.py": "7a253cdb2c106f0bf5d69458a2dd9b340788f763f43e3b240a7d11465c2923c2"
+  },
+  "full_capture_replays": {
+    "winb-20260718T023007Z-9265000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "quality_gate": true
+    },
+    "winb-20261022T233007Z-9265000": {
+      "complete_picture_count": 12,
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "segment_start_samples": [
+        1494787,
+        5937033,
+        26399062
+      ]
+    },
+    "wrmi-20260708T133006Z-15770000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "quality_gate": true
+    },
+    "wrmi-20260715T133007Z-15770000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ]
+    },
+    "wrmi-20260720T080010Z-5850000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ]
+    },
+    "wrmi-20260722T133008Z-15770000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "quality_gate": true
+    },
+    "wrmi-20260729T133010Z-15770000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "quality_gate": true
+    },
+    "wrmi-20260923T133007Z-15770000": {
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ]
+    },
+    "wrmi-20261210T093002Z-7780000": {
+      "complete_picture_count": 9,
+      "modes": [
+        "MFSK32",
+        "MFSK64",
+        "MFSK32"
+      ],
+      "segment_start_samples": [
+        1708829,
+        7424386,
+        27191523
+      ]
+    }
+  },
+  "pi_worker": {
+    "compared_components": 761607,
+    "complete_verified_pngs": 9,
+    "different_8bit_components": 5,
+    "elapsed_seconds": 2768,
+    "expected_passages_recovered": true,
+    "max_absolute_component_difference": 1,
+    "modes": [
+      "MFSK32",
+      "MFSK64",
+      "MFSK32"
+    ],
+    "png_sha256_matches_mac": 5,
+    "source": "isolated candidate overlay, deployed Radiogram decode worker",
+    "start_samples": [
+      1708829,
+      7424386,
+      27191523
+    ]
+  },
+  "regular_tests": 323,
+  "sidecar_files_verified_including_history": 310
+}

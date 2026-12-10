@@ -195,3 +195,9 @@ format and installation scope. They are never installed over the whole sidecar.
 
 Fetching requires `curl`, and packaging or fetching `.tar.zst` archives
 requires `zstd`. Optional encryption also requires `openssl`.
+
+The received acquisition checks in `test_received_acquisition.py` use the
+December 10 Kiwi intro and extended RSID and the October 22 WINB closing RSID.
+Their reviewed expectations and immutable source identities are in the received
+sidecar. The same module uses independently generated quiet, MFSK32 and MFSK64
+payloads to check when a damaged extended identifier can trigger a switch.

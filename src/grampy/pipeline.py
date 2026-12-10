@@ -27,6 +27,7 @@ from .picture_decode import (
     decode_pictures,
     parse_picture_headers,
 )
+from .burst_timing import text_windows
 from .text_decode import MFSKTextDecode, decode_mfsk_text
 from .stateful_pipeline import decode_p11d_text_region
 from .resources import load_json
@@ -881,12 +882,11 @@ def _decode_bounded_text(
         segment_stop = min(
             recording.requested_stop, int(segment["interval"]["stop"])
         )
-        for core_start in range(segment_start, segment_stop, core_samples):
-            core_stop = min(segment_stop, core_start + core_samples)
-            read_start = max(recording.requested_start, core_start - context_samples)
-            read_stop = min(recording.requested_stop, core_stop + context_samples)
-            bounded_samples = recording.read_complex64(read_start, read_stop)
-            maximum_materialized = max(maximum_materialized, len(bounded_samples))
+        for core_start, core_stop, read_start, read_stop, bounded_samples, materialized in text_windows(
+            recording, segment_start, segment_stop, core_samples, context_samples,
+            config.center_hz if config.center_hz is not None else segment.get("center_hz"), config.mode,
+        ):
+            maximum_materialized = max(maximum_materialized, materialized)
             try:
                 decoded = decode_mfsk_text(
                     bounded_samples,

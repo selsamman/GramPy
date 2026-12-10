@@ -176,6 +176,7 @@ def _mode_hypothesis(item: RsidDetection, *, event_order: int) -> dict[str, Any]
         },
         "evidence": {
             "source": "shared-bounded-rsid-detector",
+            **item.recovery_evidence,
             "rsid_code": item.rsid_code,
             "code_distance": item.rsid_code_distance,
             "tones": item.tones,
@@ -198,7 +199,8 @@ def _region_for_detection(
         interval_start=start,
         interval_stop=stop,
         role="rsid_acquisition",
-        threshold_basis="validated RSID codeword distance <= 2 and detector SNR threshold",
+        threshold_basis=item.recovery_evidence.get("method",
+            "validated RSID codeword distance <= 2 and detector SNR threshold"),
         guard_before_samples=item.sample_start - start,
         guard_after_samples=stop - item.sample_start - item.sample_count,
         detection_latency_samples=item.sample_count,

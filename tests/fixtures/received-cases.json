@@ -128,6 +128,35 @@
       "why_long_enough": "Brackets the independently calibrated opening RSID and acquisition on both sides."
     },
     {
+      "schema_version": 1,
+      "id": "winb-20261022-closing-lower",
+      "source_capture_id": "winb-20261022T233007Z-9265000",
+      "partition": "regression",
+      "capabilities": [
+        "C3",
+        "C4"
+      ],
+      "interval": {
+        "start_sample": 25920000,
+        "stop_sample": 27840000
+      },
+      "context": {
+        "checkpoint": null,
+        "lead_samples": 0,
+        "trail_samples": 0
+      },
+      "expected": {
+        "mode": "MFSK32",
+        "truth_strength": "strong_reference",
+        "capture_sec": 1648.51
+      },
+      "annotation_basis": "A 15-tone closing code 147 in the lower sideband.",
+      "why_long_enough": "Contains pre-event context and the following payload.",
+      "impairments": [
+        "closing-lower"
+      ]
+    },
+    {
       "annotation_basis": "docs/mfsk_iq_decode_session4.md, docs/mfsk_iq_decode_session5.md, and docs/mfsk_iq_decode_session7.md",
       "capabilities": [
         "C1-C19"
@@ -497,6 +526,63 @@
       "schema_version": 1,
       "source_capture_id": "wrmi-20260923T133007Z-15770000",
       "why_long_enough": "Complete 30-minute AGC capture with three MFSK mode segments and nine decoded image artifacts."
+    },
+    {
+      "schema_version": 1,
+      "id": "wrmi-20261210-extended-rsid",
+      "source_capture_id": "wrmi-20261210T093002Z-7780000",
+      "partition": "regression",
+      "capabilities": [
+        "C3",
+        "C4"
+      ],
+      "interval": {
+        "start_sample": 7104000,
+        "stop_sample": 8800000
+      },
+      "context": {
+        "checkpoint": null,
+        "lead_samples": 0,
+        "trail_samples": 0
+      },
+      "expected": {
+        "mode": "MFSK64",
+        "truth_strength": "strong_reference",
+        "capture_sec": 462.63
+      },
+      "annotation_basis": "Escape followed by a damaged secondary word and independently readable MFSK64 text.",
+      "why_long_enough": "Contains pre-event context and the following payload.",
+      "impairments": [
+        "extended-rsid"
+      ]
+    },
+    {
+      "schema_version": 1,
+      "id": "wrmi-20261210-intro-timing",
+      "source_capture_id": "wrmi-20261210T093002Z-7780000",
+      "partition": "regression",
+      "capabilities": [
+        "C3",
+        "C4"
+      ],
+      "interval": {
+        "start_sample": 0,
+        "stop_sample": 4880000
+      },
+      "context": {
+        "checkpoint": null,
+        "lead_samples": 0,
+        "trail_samples": 0
+      },
+      "expected": {
+        "mode": "MFSK32",
+        "truth_strength": "strong_reference"
+      },
+      "annotation_basis": "Separate intro and article bursts within one MFSK32 segment.",
+      "why_long_enough": "Contains pre-event context and the following payload.",
+      "impairments": [
+        "intro-timing"
+      ]
     }
   ]
 }

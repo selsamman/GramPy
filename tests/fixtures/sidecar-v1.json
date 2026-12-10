@@ -1,6 +1,6 @@
 {
   "schema": "grampy-sidecar-inventory.v1",
-  "version": "20261013-audit-v1",
+  "version": "20261210-received-acquisition",
   "source_revision": "8d9b9576e7e59737dd431598a4c1e0412e75705e",
   "policy": "docs/operations/sidecar-maintenance.md",
   "required_directories": [
@@ -823,6 +823,16 @@
       "purpose": "Self-contained installed corpus representation; policy and reviewed case definitions are committed separately"
     },
     {
+      "path": "received-corpus/cases/winb-20261022-closing-lower/case.json",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 695,
+      "sha256": "a5b03d671ebd6eb63a27835358bf2733b3f8f5a8ddba43199be24c2023dfd50d"
+    },
+    {
       "path": "received-corpus/cases/wrmi-20260708-full-broadcast/case.json",
       "bytes": 853,
       "sha256": "9c6733a69cbfea030abf66004ffad2dbdc0242f059d29cfc994dbbdbdccbd152",
@@ -943,9 +953,29 @@
       "purpose": "Self-contained installed corpus representation; policy and reviewed case definitions are committed separately"
     },
     {
+      "path": "received-corpus/cases/wrmi-20261210-extended-rsid/case.json",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 784,
+      "sha256": "eae23cf6791ecbd4d293d2d10687562c643eb6572963e0f066fd4302bbfa50f7"
+    },
+    {
+      "path": "received-corpus/cases/wrmi-20261210-intro-timing/case.json",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 784,
+      "sha256": "e088663cddeba0a7ce3067f6a8b9a318712c23053ad1a0f137514e88a72c903f"
+    },
+    {
       "path": "received-corpus/corpus.json",
-      "bytes": 24070,
-      "sha256": "33179dcbc02a21748bd3f3fc1bd86b517f90f1e77bdd852fc03970a68a37e9ef",
+      "bytes": 26067,
+      "sha256": "7221a15d9ecc66c91613495b35734ebfefb15599201fb4f4be0f8d8ac64cc52e",
       "group": "required",
       "required": true,
       "category": "portable-companion-metadata",
@@ -2743,6 +2773,26 @@
       "purpose": "Canonical received corpus and independent broadcast comparisons"
     },
     {
+      "path": "received-corpus/sources/winb-20261022T233007Z-9265000/capture.sigmf-data",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 230400000,
+      "sha256": "cb30bd3419647702a04d066907afe4f6201b7f6896520d95da6257809cc34494"
+    },
+    {
+      "path": "received-corpus/sources/winb-20261022T233007Z-9265000/capture.sigmf-meta",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 1730,
+      "sha256": "61273142952b50598e93af8b18d9df93cc16bccc84a4aa72b407632657cbde20"
+    },
+    {
       "path": "received-corpus/sources/wrmi-20260708T133006Z-15770000/capture.capture.json",
       "bytes": 1651,
       "sha256": "58ebce459de046e9e5ce09af8d3d570fbea3ca4ab7eae3f01686dd7034dd5c29",
@@ -2991,6 +3041,26 @@
       "category": "broadcast-or-derived",
       "provenance": "Received RF, broadcaster truth, qualified receiver output or broadcast-derived scores",
       "purpose": "Canonical received corpus and independent broadcast comparisons"
+    },
+    {
+      "path": "received-corpus/sources/wrmi-20261210T093002Z-7780000/capture.sigmf-data",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 230400000,
+      "sha256": "d749a30f998e20307ad111017c7ce3402ec06561ec70e8a016dbd4393a60e57b"
+    },
+    {
+      "path": "received-corpus/sources/wrmi-20261210T093002Z-7780000/capture.sigmf-meta",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Retained received IQ or its reviewed acquisition metadata",
+      "purpose": "Received acquisition regression",
+      "bytes": 964,
+      "sha256": "16754826242c292c0239eb7c377d80e336bb8a88d1ed4c22363780094c1fab18"
     },
     {
       "path": "received-corpus/truth/winb-20260718T023007Z-9265000/expected-rsid-events.json",

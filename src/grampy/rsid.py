@@ -25,6 +25,7 @@ class RsidDetection:
         orientation: str = "unknown",
         rsid_code: int | None = None,
         rsid_code_distance: int | None = None,
+        recovery_evidence: dict[str, Any] | None = None,
     ) -> None:
         self.sample_start = sample_start
         self.sample_count = sample_count
@@ -36,6 +37,7 @@ class RsidDetection:
         self.orientation = orientation
         self.rsid_code = rsid_code
         self.rsid_code_distance = rsid_code_distance
+        self.recovery_evidence = recovery_evidence or {}
 
     def as_annotation(self, *, output_start_sample: int) -> dict[str, Any]:
         annotation = {
@@ -301,6 +303,7 @@ def detect_rsid_fft_block(
     awaiting_secondary_until = -1
     candidates: list[RsidDetection] = []
 
+    escapes = []
     for frame, offset in enumerate(range(0, len(resampled) - fft_size + 1, hop)):
         spectrum = np.fft.fft(resampled[offset:offset + fft_size] * window)
         powers = np.abs(spectrum[tone_bins]) ** 2
@@ -356,6 +359,11 @@ def detect_rsid_fft_block(
         )
         escape_distance = int(escape_distances[escape_eligible, _escape_orientation])
         if frame > awaiting_secondary_until and escape_distance <= 2:
+            esc_base = eligible_bases[escape_eligible]
+            escapes.append((offset - 28 * hop + fft_size // 2 - 512,
+                            (base_bins[esc_base] + 14.5) * bin_hz,
+                            "reverse" if _escape_orientation else "normal",
+                            confidence_db_by_base[esc_base]))
             awaiting_secondary_until = frame + 27 * 2
             continue
         if distance > 2:
@@ -431,6 +439,10 @@ def detect_rsid_fft_block(
             candidates.append(detection)
         awaiting_secondary_until = -1
 
+    from .rsid_recovery import supplements
+    candidates.extend(supplements(resampled, base_bins, threshold_db, escapes, candidates,
+                                  input_start_sample, sample_rate, owned_start_sample,
+                                  owned_stop_sample))
     return candidates
 
 
