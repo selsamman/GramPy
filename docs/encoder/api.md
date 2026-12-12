@@ -57,6 +57,17 @@ MFSK content item. All timestamps are exact frame coordinates divided by the
 sample rate; an MFSK segment timestamp begins at its RSID lead guard, while a
 content timestamp begins after its complete RSID prefix and MFSK framing.
 
+Call `plan_mfsk_wav(parts=parts, config=config)` from `grampy.api` to get
+an immutable `EncodePlan` before rendering audio. It takes the same parts
+and optional configuration as the encoder and needs no output path. With
+the same parts, source files, and configuration, its `duration_seconds` and
+`segments` match those returned by `encode_mfsk_wav` exactly.
+
+For an operator's table of contents, plan with placeholder times such as
+`12:12`, then use each mode-switch segment's `start_seconds` to fill in the
+text before encoding once. Replacing the digits can shift later starts
+slightly because MFSK digits have different encoded lengths.
+
 The encoder validates predictable failures before opening the output. After
 writing starts, a reported error closes and removes the exact output path; it
 does not use a temporary file or restore a replaced file. File-system errors

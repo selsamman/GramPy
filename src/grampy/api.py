@@ -15,6 +15,7 @@ from .mfsk_compose import (
     AudioPart,
     ContentStart,
     EncodeConfig,
+    EncodePlan,
     EncodeResult,
     ImagePart,
     MfskMode,
@@ -28,6 +29,7 @@ from .mfsk_compose import (
     TextFilePart,
     TextPart,
     encode_mfsk_wav,
+    plan_mfsk_wav,
 )
 
 
@@ -119,8 +121,8 @@ def decode_iq_products(
 
 __all__ = [
     "AudioPart", "ContentStart", "DecodeConfig", "DecodeProducts", "EncodeConfig",
-    "EncodeResult", "ImagePart", "MfskMode", "MfskPart", "MfskSegment",
+    "EncodePlan", "EncodeResult", "ImagePart", "MfskMode", "MfskPart", "MfskSegment",
     "OutputPart", "PictureColor", "PictureSpeed", "SegmentStart", "SilencePart",
     "TextFilePart", "TextPart", "decode_iq", "decode_iq_products",
-    "encode_mfsk_wav",
+    "encode_mfsk_wav", "plan_mfsk_wav",
 ]

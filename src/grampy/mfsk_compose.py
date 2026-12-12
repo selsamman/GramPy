@@ -96,6 +96,12 @@ class SegmentStart:
 
 
 @dataclass(frozen=True)
+class EncodePlan:
+    duration_seconds: float
+    segments: tuple[SegmentStart, ...]
+
+
+@dataclass(frozen=True)
 class EncodeResult:
     output_path: Path
     duration_seconds: float
@@ -225,14 +231,15 @@ def _path(value: Path) -> Path:
 
 def _preflight(
     parts: tuple[OutputPart, ...],
-    output_path: Path,
+    output_path: Path | None,
     sample_rate_hz: int,
 ) -> tuple[tuple[_CompositionItem, ...], tuple[SegmentStart, ...], int]:
     _validate_sample_rate(sample_rate_hz)
-    if not stat.S_ISDIR(output_path.parent.stat().st_mode):
-        raise NotADirectoryError(output_path.parent)
-    if output_path.exists() and output_path.is_dir():
-        raise IsADirectoryError(output_path)
+    if output_path is not None:
+        if not stat.S_ISDIR(output_path.parent.stat().st_mode):
+            raise NotADirectoryError(output_path.parent)
+        if output_path.exists() and output_path.is_dir():
+            raise IsADirectoryError(output_path)
 
     items: list[_CompositionItem] = []
     starts: list[SegmentStart] = []
@@ -295,7 +302,9 @@ def _preflight(
     return tuple(items), tuple(starts), cursor
 
 
-def _reject_alias(output_path: Path, input_path: Path) -> None:
+def _reject_alias(output_path: Path | None, input_path: Path) -> None:
+    if output_path is None:
+        return
     # stat resolves both hard links and symlinks. Opening the source here also
     # reports missing and inaccessible inputs before output replacement.
     input_stat = input_path.stat()
@@ -327,6 +336,26 @@ def _write_silence(writer: _CanonicalWaveWriter, frame_count: int) -> None:
         remaining -= length
 
 
+def _sample_rate(config: EncodeConfig | None) -> int:
+    if config is None:
+        return EncodeConfig().sample_rate_hz
+    if not isinstance(config, EncodeConfig):
+        raise ValueError("config must be an EncodeConfig")
+    return config.sample_rate_hz
+
+
+def plan_mfsk_wav(
+    *,
+    parts: Sequence[OutputPart],
+    config: EncodeConfig | None = None,
+) -> EncodePlan:
+    """Return the WAV duration and absolute start times without rendering audio."""
+    snapshot = _snapshot_parts(parts)
+    sample_rate_hz = _sample_rate(config)
+    _, starts, total_frames = _preflight(snapshot, None, sample_rate_hz)
+    return EncodePlan(total_frames / sample_rate_hz, starts)
+
+
 def encode_mfsk_wav(
     *,
     parts: Sequence[OutputPart],
@@ -339,13 +368,10 @@ def encode_mfsk_wav(
     complete prefix. Only source-required guards and caller silence are added.
     """
     snapshot = _snapshot_parts(parts)
-    if config is None:
-        config = EncodeConfig()
-    elif not isinstance(config, EncodeConfig):
-        raise ValueError("config must be an EncodeConfig")
+    sample_rate_hz = _sample_rate(config)
     output_path = _path(output_path)
     items, starts, total_frames = _preflight(
-        snapshot, output_path, config.sample_rate_hz
+        snapshot, output_path, sample_rate_hz
     )
 
     handle: BinaryIO | None = None
@@ -353,7 +379,7 @@ def encode_mfsk_wav(
     try:
         handle = output_path.open("wb")
         writing_began = True
-        writer = _CanonicalWaveWriter(handle, config.sample_rate_hz)
+        writer = _CanonicalWaveWriter(handle, sample_rate_hz)
         for item in items:
             if item.mfsk_plan is not None:
                 plan = item.mfsk_plan
@@ -365,7 +391,7 @@ def encode_mfsk_wav(
                     writer,
                     mode=plan.mode,
                     carrier_hz=plan.carrier_hz,
-                    sample_rate_hz=config.sample_rate_hz,
+                    sample_rate_hz=sample_rate_hz,
                 )
                 if prefix_frames != item.rsid_plan.frame_count:
                     raise RuntimeError("planned and emitted RSID frame counts disagree")
@@ -373,14 +399,14 @@ def encode_mfsk_wav(
                     writer,
                     mode=plan.mode,
                     carrier_hz=plan.carrier_hz,
-                    sample_rate_hz=config.sample_rate_hz,
+                    sample_rate_hz=sample_rate_hz,
                 )
                 _write_segment(
                     synthesizer,
                     contents=item.contents,
                     mode=plan.mode,
                     carrier_hz=plan.carrier_hz,
-                    sample_rate_hz=config.sample_rate_hz,
+                    sample_rate_hz=sample_rate_hz,
                 )
                 if synthesizer.accepted_frame_count != plan.frame_count:
                     raise RuntimeError("planned and encoded MFSK frame counts disagree")
@@ -409,12 +435,12 @@ def encode_mfsk_wav(
                 raise removal_error from primary
         raise
 
-    return EncodeResult(output_path, total_frames / config.sample_rate_hz, starts)
+    return EncodeResult(output_path, total_frames / sample_rate_hz, starts)
 
 
 __all__ = [
-    "AudioPart", "ContentStart", "EncodeConfig", "EncodeResult", "ImagePart",
+    "AudioPart", "ContentStart", "EncodeConfig", "EncodePlan", "EncodeResult", "ImagePart",
     "MfskMode", "MfskPart", "MfskSegment", "OutputPart", "PictureColor",
     "PictureSpeed", "SegmentStart", "SilencePart", "TextFilePart", "TextPart",
-    "encode_mfsk_wav",
+    "encode_mfsk_wav", "plan_mfsk_wav",
 ]

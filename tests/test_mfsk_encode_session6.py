@@ -90,7 +90,12 @@ class Session6CompositionTests(unittest.TestCase):
             output = root / "mixed.wav"
             segment = api.MfskSegment((api.TextFilePart(text_file), api.ImagePart(image, "grayscale", 2), api.TextPart(b"END")))
             parts = (api.SilencePart(1 / 48_000), api.AudioPart(audio), segment)
+            with patch("grampy.mfsk_compose._CanonicalWaveWriter", side_effect=AssertionError("unexpected WAV render")):
+                timeline = api.plan_mfsk_wav(parts=parts)
             result = api.encode_mfsk_wav(parts=parts, output_path=output)
+            self.assertEqual(timeline, api.EncodePlan(result.duration_seconds, result.segments))
+            with wave.open(str(output), "rb") as source:
+                self.assertEqual(timeline.duration_seconds, source.getnframes() / source.getframerate())
             plan = plan_mfsk_segment(
                 contents=(text_file.read_bytes(), normalize_png(image, color="grayscale", samples_per_pixel=2), b"END"),
                 mode="MFSK64", carrier_hz=1500.0, sample_rate_hz=48_000,
