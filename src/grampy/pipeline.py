@@ -17,6 +17,7 @@ from typing import Any
 import jsonschema
 import numpy as np
 
+from . import __version__ as DECODER_VERSION
 from .acquisition import acquire_modes
 from .stutter import EnergyMonitor, Recovery
 from .sigmf import SigmfRecording, inspect_samples
@@ -39,7 +40,6 @@ from .carrier import estimate_am_carrier
 
 
 SCHEMA_NAME = "mfsk-decode-manifest-v1.json"
-DECODER_VERSION = "0.2.0-reference"
 BOUNDED_PIPELINE_THRESHOLD_SECONDS = 180.0
 BOUNDED_TEXT_CORE_SECONDS = 180.0
 BOUNDED_TEXT_CONTEXT_SECONDS = 8.0

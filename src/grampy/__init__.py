@@ -2,5 +2,7 @@
 
 from .coordinates import SampleMap
 
-__all__ = ["SampleMap"]
+__version__ = "0.3.4"
+
+__all__ = ["SampleMap", "__version__"]
 

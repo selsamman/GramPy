@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy.signal import hilbert
 
+from grampy import __version__
 from grampy.api import (DecodeConfig, EncodeConfig, ImagePart, MfskSegment,
                         TextPart, decode_iq_products, encode_mfsk_wav)
 
@@ -53,6 +54,8 @@ class AutomaticPictureRoundtripTests(unittest.TestCase):
                 artifact_dir=root / "artifacts", artifact_path_prefix="artifacts",
                 include_diagnostic_manifest=True)
             manifest = products.diagnostic_manifest
+            for document in (manifest, products.text_manifest, products.quality_manifest):
+                self.assertEqual(document["decoder"]["version"], __version__)
             pictures = manifest["pictures"]
             self.assertEqual([picture["mode"] for picture in pictures], list(modes))
             self.assertTrue(all(picture["complete"] for picture in pictures))

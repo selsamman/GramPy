@@ -61,7 +61,8 @@ jobs:
           cd "$wheel_environment"
           "$wheel_environment/bin/python" -c '
           from importlib.metadata import version
+          from grampy import __version__
           from grampy.resources import load_json
-          assert version("radiogrampy")
+          assert version("radiogrampy") == __version__
           assert load_json("schemas", "mfsk-decode-manifest-v1.json")["$schema"]
           '
