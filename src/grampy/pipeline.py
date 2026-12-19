@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
@@ -19,6 +19,7 @@ import numpy as np
 
 from . import __version__ as DECODER_VERSION
 from .acquisition import acquire_modes
+from .decode_budget import plan_decode, validate_budget
 from .stutter import EnergyMonitor, Recovery
 from .sigmf import SigmfRecording, inspect_samples
 from .picture_decode import (
@@ -65,8 +66,11 @@ class DecodeConfig:
     am_carrier_hz: float | None = None
     text_sideband_workers: int = 2
     am_carrier_track: list[dict[str, Any]] | None = None
+    memory_budget_mb: int | None = None
+    cpu_budget_percent: float | None = None
 
     def __post_init__(self) -> None:
+        validate_budget(self.memory_budget_mb, self.cpu_budget_percent)
         track = validate_text_sideband_options(
             self.text_sideband_mode, self.am_carrier_hz, self.text_sideband_workers,
             allow_automatic=True, am_carrier_track=self.am_carrier_track,
@@ -124,6 +128,10 @@ class DecodeConfig:
             "picture_max_in_flight_ranges": self.picture_max_in_flight_ranges,
             "persistent_intermediates": False,
         }
+        if self.memory_budget_mb is not None:
+            document["memory_budget_mb"] = self.memory_budget_mb
+        if self.cpu_budget_percent is not None:
+            document["cpu_budget_percent"] = self.cpu_budget_percent
         document.update(_text_sideband_kwargs(self))
         _validate_schema(document, "mfsk-decode-config-v1.json")
         return document
@@ -186,6 +194,18 @@ def run_reference_pipeline(
     wall_start = time.perf_counter()
     cpu_start = time.process_time()
     stage_wall_seconds: dict[str, float] = {}
+    budget = None
+    if config.memory_budget_mb is not None or config.cpu_budget_percent is not None:
+        budget = plan_decode(config.memory_budget_mb, config.cpu_budget_percent)
+        # Text and picture stages run sequentially. One text worker observes
+        # both banks without repeatedly constructing two-thread pools.
+        config = replace(
+            config,
+            text_sideband_workers=1,
+            picture_range_workers=budget.picture_workers,
+            picture_max_in_flight_ranges=budget.picture_workers,
+            picture_range_components=4096,
+        )
 
     def finish_stage(name: str, started: float) -> None:
         stage_wall_seconds[name] = time.perf_counter() - started
@@ -640,6 +660,22 @@ def run_reference_pipeline(
     manifest["timing"]["wall_seconds"] = time.perf_counter() - wall_start
     manifest["timing"]["cpu_seconds"] = time.process_time() - cpu_start
     manifest["timing"]["peak_rss_bytes"] = _peak_rss_bytes()
+    if budget is not None:
+        timing = manifest["timing"]
+        manifest["diagnostics"]["resources"] = {
+            **asdict(budget),
+            "memory_budget_mb": config.memory_budget_mb,
+            "cpu_budget_percent": config.cpu_budget_percent,
+            "text_sideband_workers": config.text_sideband_workers,
+            "average_cpu_percent": (
+                100 * timing["cpu_seconds"] / (timing["wall_seconds"] * budget.available_cpus)
+                if timing["wall_seconds"] else None
+            ),
+            "peak_rss_exceeded_target": (
+                timing["peak_rss_bytes"] > config.memory_budget_mb * 1024**2
+                if config.memory_budget_mb is not None else None
+            ),
+        }
     if products is not None:
         products["diagnostic_manifest"] = manifest
         return products

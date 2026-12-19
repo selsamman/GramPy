@@ -85,6 +85,16 @@ class StatefulSidebandTests(unittest.TestCase):
         self.assertEqual(checkpoint["configuration"]["text_sideband_workers"], 2)
         resumed = self.restore(checkpoint)
         self.assertEqual(resumed.state_digest(), parallel.state_digest())
+        # Neither an exported checkpoint nor the caller's restore input can
+        # mutate the receivers' privately shared rollback history.
+        exported = parallel.checkpoint()
+        self.assertTrue(exported["transition_crossovers"])
+        exported["transition_crossovers"][0]["symbol_index"] = -1
+        self.assertEqual(parallel.checkpoint(), checkpoint)
+        restore_input = copy.deepcopy(checkpoint)
+        independent = self.restore(restore_input)
+        restore_input["transition_crossovers"][0]["symbol_index"] = -1
+        self.assertEqual(independent.checkpoint(), checkpoint)
 
         for option, value in (("am_carrier_hz", 100.0), ("text_sideband_mode", "peak_contrast")):
             with self.subTest(option=option):

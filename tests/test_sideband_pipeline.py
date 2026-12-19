@@ -129,13 +129,17 @@ class SidebandPipelineTests(unittest.TestCase):
                 "captures": [{"core:sample_start": 0}], "annotations": [],
             }))
             outputs = []
-            for workers in (1, 2):
-                artifacts = root / f"artifacts-{workers}"
+            for label, options in (
+                ("serial", {"text_sideband_workers": 1}),
+                ("parallel", {"text_sideband_workers": 2}),
+                ("budget", {"memory_budget_mb": 448, "cpu_budget_percent": 50}),
+            ):
+                artifacts = root / f"artifacts-{label}"
                 products = decode_iq_products(
                     meta_path=meta, data_path=data,
                     config=DecodeConfig(
                         text_sideband_mode="soft_sum", am_carrier_hz=carrier,
-                        text_sideband_workers=workers,
+                        **options,
                     ),
                     artifact_dir=artifacts, include_diagnostic_manifest=True,
                 )
@@ -156,12 +160,15 @@ class SidebandPipelineTests(unittest.TestCase):
                 self.assertEqual(raster.shape, expected_image.shape)
                 self.assertLess(np.mean(np.abs(raster.astype(float) - expected_image)), 10)
                 outputs.append((manifest, raster.tobytes()))
-            first, second = outputs
-            for key in ("text_events", "text_summary", "text_epochs", "mode_segments"):
-                self.assertEqual(first[0][key], second[0][key], key)
-            self.assertEqual(first[1], second[1])
+            first, second, budgeted = outputs
+            for other in (second, budgeted):
+                for key in ("text_events", "text_summary", "text_epochs", "mode_segments"):
+                    self.assertEqual(first[0][key], other[0][key], key)
+                self.assertEqual(first[1], other[1])
             self.assertEqual(first[0]["diagnostics"]["bytes_read"],
                              second[0]["diagnostics"]["bytes_read"])
+            self.assertNotIn("resources", first[0]["diagnostics"])
+            self.assertEqual(budgeted[0]["diagnostics"]["resources"]["memory_budget_mb"], 448)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 from itertools import islice
 import json
@@ -1255,6 +1256,28 @@ def _observe_coarse_sidebands(
     return energies
 
 
+def _tone_bank(samples_per_symbol: int, sample_rate: float, frequencies: np.ndarray) -> np.ndarray:
+    # Keep at most eight 512 KiB complex128 banks. Never quantize a tracked
+    # frequency to obtain a cache hit, or retain an unusually large bank.
+    if samples_per_symbol * frequencies.size > 32_768:
+        time_axis = np.arange(samples_per_symbol, dtype=np.float64) / sample_rate
+        return np.exp(-2j * np.pi * frequencies[:, None] * time_axis)
+    return _cached_tone_bank(
+        samples_per_symbol, sample_rate, frequencies.dtype, frequencies.tobytes()
+    )
+
+
+@lru_cache(maxsize=8)
+def _cached_tone_bank(
+    samples_per_symbol: int, sample_rate: float, dtype: np.dtype, raw: bytes
+) -> np.ndarray:
+    frequencies = np.frombuffer(raw, dtype=dtype)
+    time_axis = np.arange(samples_per_symbol, dtype=np.float64) / sample_rate
+    bank = np.exp(-2j * np.pi * frequencies[:, None] * time_axis)
+    bank.flags.writeable = False
+    return bank
+
+
 def _observe_selected(
     samples: np.ndarray,
     indices: np.ndarray,
@@ -1264,8 +1287,7 @@ def _observe_selected(
     tone_spacing_hz: float,
 ) -> np.ndarray:
     frequencies = center_hz + (np.arange(16) - 7.5) * tone_spacing_hz
-    time_axis = np.arange(samples_per_symbol) / sample_rate
-    oscillators = np.exp(-2j * np.pi * frequencies[:, None] * time_axis)
+    oscillators = _tone_bank(samples_per_symbol, sample_rate, frequencies)
     rows = np.asarray([samples[i:i + samples_per_symbol] for i in indices])
     correlations = rows @ oscillators.T
     return np.abs(correlations) ** 2
@@ -2168,8 +2190,7 @@ def _observe_tracked_tone_row(
 def _correlate_tracked_tone_row(
     samples: np.ndarray, sample_rate: float, frequencies: np.ndarray
 ) -> np.ndarray:
-    time_axis = np.arange(len(samples), dtype=np.float64) / sample_rate
-    oscillator = np.exp(-2j * np.pi * frequencies[:, None] * time_axis)
+    oscillator = _tone_bank(len(samples), sample_rate, frequencies)
     return np.abs(np.asarray(samples) @ oscillator.T) ** 2
 
 

@@ -435,7 +435,7 @@ def _push_candidates_with_picture_rollbacks(
         snapshots.append({
             "cursor": cursor,
             "receivers": {
-                name: candidate["receiver"].checkpoint()
+                name: candidate["receiver"]._rollback_checkpoint()
                 for name, candidate in candidates.items()
             },
             "lengths": {
@@ -876,7 +876,7 @@ class P11DTextEvidencePass:
         return self._receiver.epoch
 
     def push(self, samples: np.ndarray, *, input_start: int) -> StatefulTextResult:
-        checkpoint = self.checkpoint()
+        checkpoint = self._rollback_checkpoint()
         try:
             observations = self._observer.push(samples, input_start=input_start)
             if self.erasure_policy == "none":
@@ -923,6 +923,15 @@ class P11DTextEvidencePass:
         self._previous_observation = None
 
     def checkpoint(self) -> dict[str, Any]:
+        """Return independent, serializable state for external callers."""
+        state = self._rollback_checkpoint()
+        state["transition_crossovers"] = [row.copy() for row in self._crossover_records]
+        return state
+
+    def _rollback_checkpoint(self) -> dict[str, Any]:
+        # Crossover rows contain only scalars and are immutable after append.
+        # Private snapshots can share them, but must own their list as push
+        # appends and trims the live history. Restore still copies caller data.
         previous = self._previous_observation
         sideband_configuration = self._sideband_configuration()
         if sideband_configuration:
@@ -950,7 +959,7 @@ class P11DTextEvidencePass:
                 "observation_count": self._observation_count,
                 "erasure_count": self._erasure_count,
             },
-            "transition_crossovers": copy.deepcopy(self._crossover_records),
+            "transition_crossovers": self._crossover_records.copy(),
             "transition_crossover_stream": {
                 "tail_start": self._crossover_tail_start,
                 "tail_real": self._crossover_tail.real.tolist(),

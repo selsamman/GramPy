@@ -73,6 +73,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--picture-range-components", type=int, default=16_384)
     parser.add_argument("--picture-max-in-flight-ranges", type=int, default=1)
     parser.add_argument(
+        "--memory-budget-mb", type=int,
+        help="Soft process memory target in MiB. Enables automatic worker and range selection.",
+    )
+    parser.add_argument(
+        "--cpu-budget-percent", type=float,
+        help="Target share of available CPUs (0 < percent <= 100). Enables automatic worker and range selection.",
+    )
+    parser.add_argument(
         "--text-sideband-mode", choices=("single", "soft_sum", "peak_contrast"),
         default=DecodeConfig.text_sideband_mode,
         help="AM text evidence combination (default: %(default)s)",
@@ -118,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
             picture_range_workers=args.picture_range_workers,
             picture_range_components=args.picture_range_components,
             picture_max_in_flight_ranges=args.picture_max_in_flight_ranges,
+            memory_budget_mb=args.memory_budget_mb,
+            cpu_budget_percent=args.cpu_budget_percent,
             text_sideband_mode=args.text_sideband_mode,
             am_carrier_hz=args.am_carrier_hz,
             text_sideband_workers=args.text_sideband_workers,
@@ -212,7 +222,10 @@ def _write_terminal_failure(
             "am_carrier_hz": args.am_carrier_hz,
             "text_sideband_workers": args.text_sideband_workers,
         })
-    for key in ("center_hz", "am_carrier_hz"):
+    for key in ("memory_budget_mb", "cpu_budget_percent"):
+        if getattr(args, key) is not None:
+            document["configuration"][key] = getattr(args, key)
+    for key in ("center_hz", "am_carrier_hz", "cpu_budget_percent"):
         value = document["configuration"].get(key)
         if isinstance(value, float) and not math.isfinite(value):
             document["configuration"][key] = str(value)

@@ -13,6 +13,8 @@
     "persistent_intermediates"
   ],
   "properties": {
+    "memory_budget_mb": {"type": "integer", "minimum": 1},
+    "cpu_budget_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
     "block_samples": {"type": "integer", "minimum": 1},
     "orientation": {"enum": ["normal", "reverse", "unknown"]},
     "trace_level": {"enum": ["none", "summary", "events", "full"]},

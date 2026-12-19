@@ -60,9 +60,13 @@ Use `--text-sideband-mode single` to select that path explicitly,
 `--am-carrier-hz` to supply a fixed offset in Hz from IQ zero, or
 `--text-sideband-workers 1` to measure the two tone banks sequentially.
 
-Run `tools/mfsk-iq-decode --help` for the documented picture-estimation and
-resource-bound controls. Those controls are decoder evaluation settings, not
-general user preferences.
+Use `--memory-budget-mb 448 --cpu-budget-percent 50` to request a 448 MiB
+process target and half the available CPU capacity for this decode.
+Either flag enables automatic selection of picture workers, ranges in flight,
+range size and text workers, overriding the manual settings. These are soft
+targets. See [resource planning](api.md#reserve-capacity-for-other-work)
+for how the decoder handles small budgets and reports actual usage.
+Run `tools/mfsk-iq-decode --help` for the manual evaluation controls.
 
 ## Outputs
 

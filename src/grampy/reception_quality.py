@@ -10,7 +10,7 @@ import jsonschema
 import numpy as np
 
 from .resources import load_json
-from .sigmf import DATATYPES, SigmfRecording
+from .sigmf import DATATYPES, IQWindow, SigmfRecording
 
 
 SCHEMA = "grampy-quality-manifest.v1"
@@ -60,8 +60,8 @@ def build_reception_quality_manifest(
     frequencies = np.fft.fftshift(np.fft.fftfreq(fft_size, d=1.0 / sample_rate))
     segments = sorted(source.get("mode_segments", []), key=lambda part: part["interval"]["start"])
     bands: dict[tuple[str, float], _Bands | None] = {}
-    dtype, _, scale = DATATYPES[recording.datatype]
-    raw = np.memmap(recording.data_path, mode="r", dtype=dtype)
+    _, _, scale = DATATYPES[recording.datatype]
+    raw = IQWindow(recording.data_path, recording.datatype)
 
     points: list[list[float | None]] = []
     exceptions: list[dict[str, Any]] = []
@@ -103,7 +103,7 @@ def build_reception_quality_manifest(
             read_start = min(
                 max(second_start, center_sample - fft_size // 2), second_stop - fft_size
             )
-            pairs = np.asarray(raw[read_start * 2:(read_start + fft_size) * 2]).reshape(-1, 2)
+            pairs = np.asarray(raw.pairs(read_start, read_start + fft_size))
             samples = (pairs[:, 0] + 1j * pairs[:, 1]).astype(np.complex64) / scale
             snapshots_read += 1
             if not np.all(np.isfinite(samples)):

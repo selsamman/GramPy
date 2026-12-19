@@ -92,6 +92,8 @@ configuration.
 | `orientation` | `"unknown"` | Transmitted orientation hint: `"normal"`, `"reverse"`, or `"unknown"`. |
 | `center_hz` | `None` | Optional positive center-frequency hint in Hz. |
 | `block_samples` | `262_144` | Positive input-inspection block size. |
+| `memory_budget_mb` | `None` | Positive integer process memory target in MiB for one decode. |
+| `cpu_budget_percent` | `None` | Requested percentage of available logical CPU capacity, greater than zero and at most 100. |
 | `trace_level` | `"none"` | Diagnostic detail: `"none"`, `"summary"`, `"events"`, or `"full"`. |
 | `text_sideband_mode` | `"soft_sum"` | Combine qualified AM text sidebands; automatically fall back to single-side decoding when unresolved. |
 | `am_carrier_hz` | `None` | Estimate the carrier automatically; a finite number supplies a fixed override relative to IQ zero. |
@@ -102,6 +104,54 @@ resource-bound controls. They support decoder evaluation and benchmarking and
 are not general tuning preferences. Their accepted values and defaults are
 defined by the versioned [configuration schema](../../src/grampy/schemas/mfsk-decode-config-v1.json).
 Use the defaults unless evaluating a specific decoder configuration.
+
+### Reserve capacity for other work
+
+An application recording and decoding at the same time can supply a budget
+for one decode. For example, on a four-core machine the following configuration
+uses at most two GramPy picture workers and measures both sidebands sequentially.
+
+```python
+from grampy.api import DecodeConfig
+
+config = DecodeConfig(memory_budget_mb=448, cpu_budget_percent=50)
+```
+
+Pass `config=config` to either decoder entry point. Supplying either target
+enables automatic selection for the entire call. It overrides the manual
+`picture_range_workers`, `picture_max_in_flight_ranges`,
+`picture_range_components` and `text_sideband_workers` settings. Omit both
+targets to retain manual control and the original defaults. Each simultaneous
+decode gets its own budget, so divide the available capacity between them.
+
+The planner rounds the CPU share down to whole workers with a minimum of
+one. It uses the process CPU count and affinity where available. It limits
+picture workers to two on machines with up to four logical CPUs and six on
+larger hosts. Each worker can have one 4,096-component range in flight.
+Text and picture stages run separately. One text worker still measures both
+sidebands when diversity is active.
+
+The initial memory estimate reserves 384 MiB for the process and 16 MiB per
+picture worker, based on full 48 kHz Mac decodes and picture range tests.
+Below 400 MiB the planner selects one worker and flags the shortfall.
+This heuristic guides worker selection. A short clip can use much less. Long recordings,
+high sample rates, diagnostic output and other allocations in the same process
+can exceed the target. Input mappings advance in 8 MiB windows or the size
+of a larger individual request. Conversion scratch is bounded separately.
+
+These are soft targets. At least one worker must run. The planner leaves OS
+scheduling and native numerical library threads alone, so brief CPU usage
+can exceed the requested share. It does not impose a hard memory limit,
+reserve cores for capture, or coordinate other processes.
+
+Both compact and diagnostic manifests record the targets and effective
+settings in `decoder.configuration`. For a budgeted diagnostic run,
+`diagnostics.resources` reports CPU capacity, worker limits, estimated
+memory, `below_one_cpu`, `below_memory_estimate`, process CPU share over
+the decode and `peak_rss_exceeded_target`. The peak in
+`timing.peak_rss_bytes` covers the process lifetime including earlier calls.
+
+### AM sideband settings
 
 By default, GramPy combines both AM sidebands' text evidence before
 error correction with `text_sideband_mode="soft_sum"`. It automatically

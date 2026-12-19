@@ -1,5 +1,11 @@
 # Tests
 
+The unit tests in `test_decode_budget.py` cover CPU and memory targets,
+CLI diagnostics, exact tone reuse and windowed reads of both IQ formats.
+`test_sideband_stateful.py` checks checkpoint ownership and recovery.
+`test_sideband_pipeline.py` compares budgeted and manual decoding of an
+authored broadcast through a mode change, picture and return to text.
+
 Automatic AM carrier checks in `test_am_carrier.py` use independently authored
 AM modulation, noise, receiver offsets and interference. `test_carrier_track.py`
 checks drifting-carrier tone evidence, chunking and checkpoint identities.

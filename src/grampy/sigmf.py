@@ -23,6 +23,33 @@ class InputError(ValueError):
     pass
 
 
+class IQWindow:
+    """Local read-only map for sequential and overlapping IQ reads.
+
+    Each consumer owns its window. Remapping leaves any outstanding views
+    valid while allowing earlier pages to leave the process working set.
+    """
+
+    def __init__(self, path: Path, datatype: str):
+        self.path = path
+        self.dtype, self.stride, _ = DATATYPES[datatype]
+        self.sample_count = path.stat().st_size // self.stride
+        self.start = self.stop = 0
+        self._pairs: np.memmap | None = None
+
+    def pairs(self, start: int, stop: int) -> np.ndarray:
+        if not 0 <= start < stop <= self.sample_count:
+            raise InputError("invalid IQ window")
+        if self._pairs is None or start < self.start or stop > self.stop:
+            end = min(self.sample_count, max(stop, start + 8 * 1024**2 // self.stride))
+            self._pairs = np.memmap(
+                self.path, mode="r", dtype=self.dtype, offset=start * self.stride,
+                shape=(end - start, 2),
+            )
+            self.start, self.stop = start, end
+        return self._pairs[start - self.start:stop - self.start]
+
+
 @dataclass(frozen=True)
 class SigmfRecording:
     meta_path: Path
@@ -140,19 +167,10 @@ class SigmfRecording:
     def iter_complex64(self, block_samples: int) -> Iterator[tuple[int, np.ndarray]]:
         if block_samples <= 0:
             raise ValueError("block_samples must be positive")
-        dtype, _, scale = DATATYPES[self.datatype]
-        raw = np.memmap(self.data_path, mode="r", dtype=dtype)
-        values_per_sample = 2
-        start_value = self.requested_start * values_per_sample
-        stop_value = self.requested_stop * values_per_sample
-        for value_start in range(start_value, stop_value, block_samples * 2):
-            value_stop = min(value_start + block_samples * 2, stop_value)
-            pairs = np.asarray(raw[value_start:value_stop]).reshape(-1, 2)
-            samples = (
-                pairs[:, 0].astype(np.float32)
-                + 1j * pairs[:, 1].astype(np.float32)
-            ) / scale
-            yield value_start // 2, samples.astype(np.complex64, copy=False)
+        raw = IQWindow(self.data_path, self.datatype)
+        for start in range(self.requested_start, self.requested_stop, block_samples):
+            stop = min(start + block_samples, self.requested_stop)
+            yield start, self._convert(raw, start, stop)
 
     def read_complex64(self, start: int, stop: int) -> np.ndarray:
         """Materialize one bounded absolute input interval as complex64."""
@@ -161,14 +179,20 @@ class SigmfRecording:
                 f"invalid bounded read [{start}, {stop}) within "
                 f"[{self.requested_start}, {self.requested_stop})"
             )
-        dtype, _, scale = DATATYPES[self.datatype]
-        raw = np.memmap(self.data_path, mode="r", dtype=dtype)
-        pairs = np.asarray(raw[start * 2 : stop * 2]).reshape(-1, 2)
-        samples = (
-            pairs[:, 0].astype(np.float32)
-            + 1j * pairs[:, 1].astype(np.float32)
-        ) / scale
-        return samples.astype(np.complex64, copy=False)
+        return self._convert(IQWindow(self.data_path, self.datatype), start, stop)
+
+    def _convert(self, raw: IQWindow, start: int, stop: int) -> np.ndarray:
+        scale = DATATYPES[self.datatype][2]
+        samples = np.empty(stop - start, dtype=np.complex64)
+        # Bound conversion temporaries even for the 180-second text windows.
+        for first in range(start, stop, 262_144):
+            last = min(stop, first + 262_144)
+            pairs = np.asarray(raw.pairs(first, last))
+            samples[first - start:last - start] = (
+                pairs[:, 0].astype(np.float32)
+                + 1j * pairs[:, 1].astype(np.float32)
+            ) / scale
+        return samples
 
     def hashes(self) -> dict[str, str]:
         return {

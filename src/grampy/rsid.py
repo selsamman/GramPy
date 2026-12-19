@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 from scipy import signal
 
+from .sigmf import IQWindow
+
 class RsidError(ValueError):
     pass
 
@@ -265,7 +267,7 @@ def detect_rsid_fft_block(
     threshold_db: float,
     search_low_hz: float,
     search_high_hz: float,
-    source: np.memmap,
+    source: IQWindow,
     resampled: np.ndarray,
     input_start_sample: int,
     owned_start_sample: int,
@@ -513,26 +515,22 @@ def read_iq_window(
     raise AssertionError(f"unsupported RSID datatype: {datatype}")
 
 
-def open_iq_source(*, data_path: Path, datatype: str) -> np.memmap:
-    if datatype == "ci16_le":
-        return np.memmap(data_path, dtype="<i2", mode="r").reshape((-1, 2))
-    if datatype == "cf32_le":
-        return np.memmap(data_path, dtype="<f4", mode="r").reshape((-1, 2))
-    raise AssertionError(f"unsupported NumPy IQ datatype: {datatype}")
+def open_iq_source(*, data_path: Path, datatype: str) -> IQWindow:
+    return IQWindow(data_path, datatype)
 
 
 def read_iq_samples(
     *,
-    source: np.memmap,
+    source: IQWindow,
     datatype: str,
     sample_start: int,
     sample_count: int,
     dtype: Any = np.complex128,
 ) -> np.ndarray:
     stop_sample = sample_start + sample_count
-    if stop_sample > source.shape[0]:
+    if stop_sample > source.sample_count:
         raise RsidError("input ended while reading IQ window")
-    window = source[sample_start:stop_sample]
+    window = source.pairs(sample_start, stop_sample)
     if datatype in {"ci16_le", "cf32_le"}:
         result = np.empty(sample_count, dtype=dtype)
         result.real = window[:, 0]
@@ -675,7 +673,7 @@ def refine_rsid_start(
         hop_samples = max(1, int(round(hop_sec * sample_rate)))
         radius = max(previous_hop, hop_samples * 2)
         begin = max(0, current - radius)
-        end = min(iq_source.shape[0] - window_samples, current + radius)
+        end = min(iq_source.sample_count - window_samples, current + radius)
         if end < begin:
             break
         best_sample = current

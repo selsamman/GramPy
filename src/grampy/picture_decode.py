@@ -605,7 +605,7 @@ def decode_pictures(
                 ),
             }
             for component in range(observed_count)
-        ]
+        ] if component_count <= inline_component_limit else []
         artifact_id = f"raster-{index:04d}"
         component_artifact_id = None
         if component_count <= inline_component_limit:
@@ -677,7 +677,6 @@ def decode_pictures(
                     },
                 }
             )
-            component_records = []
         else:
             raise ValueError(
                 "large picture requires an artifact output directory"
@@ -2148,8 +2147,8 @@ def _component_frequencies(
         oscillators = np.exp(-2j * np.pi * frequencies[:, None] * time)
         estimates = np.empty(count, dtype=np.float64)
         quality = np.empty(count, dtype=np.float64)
-        for first in range(0, count, 1024):
-            stop = min(count, first + 1024)
+        for first in range(0, count, 256):
+            stop = min(count, first + 256)
             scores = np.abs(
                 (core[first:stop] * measurement_weights) @ oscillators.T
             ) ** 2
@@ -2170,9 +2169,11 @@ def _component_frequencies(
             estimates[first:stop] = frequencies[winners] + np.clip(
                 delta, -0.5, 0.5
             ) * step_hz
-            ordered = np.partition(scores, -2, axis=1)
-            peak = ordered[:, -1]
-            runner_up = ordered[:, -2]
+            # Advanced indexing above copied the winners. Discard just one
+            # maximum per row so a tie still gives a zero confidence margin.
+            peak = middle
+            scores[row, winners] = -np.inf
+            runner_up = np.max(scores, axis=1)
             quality[first:stop] = bandwidth_hz / np.maximum(
                 peak / np.maximum(runner_up, np.finfo(np.float64).tiny) - 1.0,
                 0.01,
