@@ -33,6 +33,22 @@ jobs:
       - name: Run corpus-independent regression suite
         run: PYTHONPATH="$PWD/src" PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tools/test-suite --suite unit
 
+  windows-decode:
+    name: Windows decoder checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install GramPy
+        run: python -m pip install .
+      - name: Check budgets, guided acquisition and mixed-mode decoding
+        run: >-
+          python -m unittest tests.test_decode_budget tests.test_guided_rsid
+          tests.test_cli_public_api tests.test_sideband_pipeline
+          tests.test_auto_picture_roundtrip
+
   build:
     name: Build and install distributions
     runs-on: ubuntu-latest

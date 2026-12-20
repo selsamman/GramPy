@@ -94,6 +94,7 @@ configuration.
 | `block_samples` | `262_144` | Positive input-inspection block size. |
 | `memory_budget_mb` | `None` | Positive integer process memory target in MiB for one decode. |
 | `cpu_budget_percent` | `None` | Requested percentage of available logical CPU capacity, greater than zero and at most 100. |
+| `rsid_guide` | `None` | Ordered list of every expected MFSK segment start and mode in the recording. |
 | `trace_level` | `"none"` | Diagnostic detail: `"none"`, `"summary"`, `"events"`, or `"full"`. |
 | `text_sideband_mode` | `"soft_sum"` | Combine qualified AM text sidebands; automatically fall back to single-side decoding when unresolved. |
 | `am_carrier_hz` | `None` | Estimate the carrier automatically; a finite number supplies a fixed override relative to IQ zero. |
@@ -104,6 +105,43 @@ resource-bound controls. They support decoder evaluation and benchmarking and
 are not general tuning preferences. Their accepted values and defaults are
 defined by the versioned [configuration schema](../../src/grampy/schemas/mfsk-decode-config-v1.json).
 Use the defaults unless evaluating a specific decoder configuration.
+
+### Guide RSID acquisition from a production plan
+
+Use the complete ordered program parts and the timing from the same
+`plan_mfsk_wav` or `encode_mfsk_wav` call. Supply the offset in seconds
+from sample zero of the recording to frame zero of the program WAV.
+This example assumes recording started seven seconds before the program.
+
+```python
+from grampy.api import DecodeConfig, build_rsid_guide, plan_mfsk_wav
+
+timing = plan_mfsk_wav(parts=parts)
+guide = build_rsid_guide(parts=parts, timing=timing, program_start_seconds=7)
+config = DecodeConfig(rsid_guide=guide)
+```
+
+Each entry has exactly two fields, `mode` (MFSK32 or MFSK64) and
+`start_seconds` (finite, nonnegative, strictly increasing). Times include
+the start of the RSID prefix and stay relative to **recording sample zero**
+even when decoding a subinterval. Audio and silence affect times but have
+no entries. The guide must include all MFSK segments, including repeated
+modes. Omit it for an unknown or incomplete schedule. An unlisted
+transmission entirely outside the selected blocks can go undetected.
+
+GramPy looks for each mode's RSID word within five seconds of its predicted
+position. It selects the original 30-second search blocks with their usual
+context, preserving the signal-derived timing grid. The signal still sets
+mode boundaries, frequency and orientation. Guidance limits the marker
+search only. It does not truncate payloads or decode through a missing RSID.
+
+If the count, mode sequence or timing disagrees, or no marker is expected in
+the requested interval, GramPy completes the full search using the remaining
+blocks. The diagnostic manifest's `diagnostics.rsid_search` reports
+`matched` or `fallback`, the reason, expected marker count and the guided,
+scanned and total block counts. A missing guide retains ordinary full
+search and the existing run identity. Supplying a guide records it in the
+decoder configuration and changes the run identity.
 
 ### Reserve capacity for other work
 

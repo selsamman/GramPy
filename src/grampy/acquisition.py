@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Any
 
-from .rsid import RsidDetection, detect_rsid
+from .rsid import GuidedSearch, RsidDetection, detect_rsid
 
 from .sigmf import SigmfRecording
 from .text_decode import detect_mfsk_comb_hypotheses
@@ -70,6 +70,7 @@ def acquire_modes(
     threshold_db: float = 10.0,
     search_low_hz: float = 300.0,
     search_high_hz: float = 3000.0,
+    guided: GuidedSearch | None = None,
 ) -> AcquisitionResult:
     """Run the shared bounded RSID detector and form initial C2-C4 evidence."""
     detections = detect_rsid(
@@ -83,6 +84,7 @@ def acquire_modes(
         search_low_hz=search_low_hz,
         search_high_hz=search_high_hz,
         mode_hint=None,
+        guided=guided,
     )
     relevant = [item for item in detections if item.mode in {"MFSK32", "MFSK64"}]
     hypotheses: tuple[dict[str, Any], ...] = tuple(

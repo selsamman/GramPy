@@ -52,6 +52,23 @@ dispatches each segment to its matching text decoder, and decodes pictures from
 the MFSK64 segments. Use `--mode MFSK32` or `--mode MFSK64` only to constrain a
 diagnostic or compatibility run to one modulation.
 
+For a complete known program, pass `--rsid-guide segments.json`. The file
+contains a UTF-8 JSON array of segment starts, including each RSID prefix,
+in seconds from recording sample zero. For example, a two-segment program
+could use the following guide.
+
+```json
+[
+  {"mode": "MFSK32", "start_seconds": 65},
+  {"mode": "MFSK64", "start_seconds": 312.5}
+]
+```
+
+Omit this flag if the schedule is incomplete. A missing or mismatched
+expected marker triggers full search. An omitted segment outside all
+searched blocks can be missed. See the [API guide](api.md#guide-rsid-acquisition-from-a-production-plan)
+for timing conventions, fallback and diagnostics.
+
 The default `--text-sideband-mode soft_sum` combines AM sideband evidence for
 text decoding. GramPy estimates the carrier automatically and uses two workers
 to measure the tone banks. If the carrier cannot be resolved or the mirrored

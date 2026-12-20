@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .pipeline import DecodeConfig, run_reference_pipeline
+from .rsid import validate_rsid_guide
 from .mfsk_compose import (
     AudioPart,
     ContentStart,
@@ -31,6 +32,33 @@ from .mfsk_compose import (
     encode_mfsk_wav,
     plan_mfsk_wav,
 )
+
+
+def build_rsid_guide(
+    *,
+    parts: Sequence[OutputPart],
+    timing: EncodePlan | EncodeResult,
+    program_start_seconds: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Map all MFSK starts from one composition to the recording's time axis.
+
+    Pass the same ordered parts used to plan or render the WAV. The offset
+    is the time of the first WAV frame relative to the first recorded sample.
+    """
+    if type(program_start_seconds) not in (int, float):
+        raise ValueError("program_start_seconds must be a number")
+    if len(parts) != len(timing.segments):
+        raise ValueError("the parts and encoder timing must describe the same program")
+    guide = []
+    for index, (part, segment) in enumerate(zip(parts, timing.segments)):
+        if segment.input_index != index:
+            raise ValueError("encoder segment order does not match the program")
+        if isinstance(part, MfskSegment):
+            guide.append({
+                "mode": part.mode,
+                "start_seconds": segment.start_seconds + program_start_seconds,
+            })
+    return validate_rsid_guide(guide)
 
 
 def decode_iq(
@@ -124,5 +152,5 @@ __all__ = [
     "EncodePlan", "EncodeResult", "ImagePart", "MfskMode", "MfskPart", "MfskSegment",
     "OutputPart", "PictureColor", "PictureSpeed", "SegmentStart", "SilencePart",
     "TextFilePart", "TextPart", "decode_iq", "decode_iq_products",
-    "encode_mfsk_wav", "plan_mfsk_wav",
+    "build_rsid_guide", "encode_mfsk_wav", "plan_mfsk_wav",
 ]

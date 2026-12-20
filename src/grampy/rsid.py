@@ -84,6 +84,48 @@ RSID_VALID_CODES = (RSID_ESCAPE_CODE,) + RSID_PRIMARY_CODES + RSID_SECONDARY_COD
 _RSID_CODEBOOK: np.ndarray | None = None
 
 
+def validate_rsid_guide(guide: Any) -> list[dict[str, Any]]:
+    """Snapshot the complete list of expected MFSK segment starts."""
+    if not isinstance(guide, list) or not guide:
+        raise ValueError("rsid_guide must be a nonempty JSON array")
+    result = []
+    previous = -1.0
+    for entry in guide:
+        if not isinstance(entry, dict) or set(entry) != {"mode", "start_seconds"}:
+            raise ValueError("each rsid_guide entry requires only mode and start_seconds")
+        mode, start = entry["mode"], entry["start_seconds"]
+        if mode not in ("MFSK32", "MFSK64"):
+            raise ValueError("rsid_guide mode must be MFSK32 or MFSK64")
+        if (type(start) not in (int, float) or not 0 <= start < math.inf
+                or start <= previous):
+            raise ValueError("rsid_guide starts must be finite, nonnegative and strictly increasing")
+        result.append({"mode": mode, "start_seconds": start})
+        previous = start
+    return result
+
+
+class GuidedSearch:
+    """One decode's expected detector word positions and search diagnostics."""
+
+    def __init__(self, guide: list[dict[str, Any]]):
+        self.guide = validate_rsid_guide(guide)
+        self.report: dict[str, Any] = {}
+
+    def expected_words(self, start: int, stop: int, rate: int) -> list[tuple[str, int]]:
+        # Encoder segment times include five guard symbols. For MFSK64 the
+        # detected word follows an additional escape word and ten symbols.
+        words = []
+        for entry in self.guide:
+            mode = entry["mode"]
+            seconds = entry["start_seconds"]
+            if seconds >= stop / rate:
+                break
+            word = round((seconds + (5 if mode == "MFSK32" else 30) / RSID_BAUD) * rate)
+            if start <= word < stop:
+                words.append((mode, word))
+        return words
+
+
 def detect_rsid(
     *,
     data_path: Path,
@@ -96,6 +138,7 @@ def detect_rsid(
     search_low_hz: float,
     search_high_hz: float,
     mode_hint: str | None,
+    guided: GuidedSearch | None = None,
 ) -> list[RsidDetection]:
     if datatype not in {"ci16_le", "cf32_le"}:
         raise RsidError(f"RSID detection does not support datatype: {datatype}")
@@ -111,6 +154,7 @@ def detect_rsid(
             threshold_db=threshold_db,
             search_low_hz=search_low_hz,
             search_high_hz=search_high_hz,
+            guided=guided,
         )
 
     symbol_samples = max(1, int(round(sample_rate / RSID_BAUD)))
@@ -206,6 +250,7 @@ def detect_rsid_fft_buckets(
     threshold_db: float,
     search_low_hz: float,
     search_high_hz: float,
+    guided: GuidedSearch | None = None,
 ) -> list[RsidDetection]:
     """Detect unhinted RSID in bounded blocks.
 
@@ -221,9 +266,8 @@ def detect_rsid_fft_buckets(
     down = sample_rate // gcd
     block_samples = max(down, (sample_rate * 30 // down) * down)
     context_samples = max(down, (sample_rate * 8 // down) * down)
-    candidates: list[RsidDetection] = []
-    owned_start = start_sample
-    while owned_start < stop_sample:
+
+    def scan(owned_start: int) -> list[RsidDetection]:
         owned_stop = min(stop_sample, owned_start + block_samples)
         read_start = max(start_sample, owned_start - context_samples)
         read_stop = min(stop_sample, owned_stop + context_samples)
@@ -238,7 +282,7 @@ def detect_rsid_fft_buckets(
             dtype=np.complex64,
         )
         resampled = signal.resample_poly(iq, up, down)
-        candidates.extend(detect_rsid_fft_block(
+        return detect_rsid_fft_block(
             data_path=data_path,
             datatype=datatype,
             sample_rate=sample_rate,
@@ -252,8 +296,54 @@ def detect_rsid_fft_buckets(
             input_start_sample=read_start,
             owned_start_sample=owned_start,
             owned_stop_sample=owned_stop,
-        ))
-        owned_start = owned_stop
+        )
+
+    blocks = range(start_sample, stop_sample, block_samples)
+    if guided is None:
+        return suppress_validated_rsid_candidates(
+            [hit for block in blocks for hit in scan(block)], sample_rate=sample_rate
+        )
+
+    # Keep exactly the ordinary block origins and context. Re-centering an
+    # FFT window on a schedule hint shifts its grid and can move a marker.
+    expected = guided.expected_words(start_sample, stop_sample, sample_rate)
+    tolerance = 5 * sample_rate
+    guard = tolerance + round(1.5 * sample_rate)  # Nearby candidate suppression.
+    selected = set()
+    for _, word in expected:
+        first = max(0, (word - guard - start_sample) // block_samples)
+        last = min(len(blocks) - 1, (word + guard - start_sample) // block_samples)
+        selected.update(range(first, last + 1))
+    cached = {i: scan(blocks[i]) for i in sorted(selected)}
+    hits = suppress_validated_rsid_candidates(
+        [hit for group in cached.values() for hit in group], sample_rate=sample_rate
+    )
+    mfsk = [hit for hit in hits if hit.mode in ("MFSK32", "MFSK64")]
+    reason = None
+    if not expected:
+        reason = "no_expected_markers_in_interval"
+    elif len(mfsk) != len(expected):
+        reason = "marker_count_mismatch"
+    elif any(hit.mode != mode for hit, (mode, _) in zip(mfsk, expected)):
+        reason = "mode_mismatch"
+    elif any(abs(hit.sample_start - word) > tolerance for hit, (_, word) in zip(mfsk, expected)):
+        reason = "timing_mismatch"
+    guided.report = {
+        "status": "fallback" if reason else "matched",
+        "fallback_reason": reason,
+        "expected_markers": len(expected),
+        "guided_blocks": len(selected),
+        "scanned_blocks": len(blocks) if reason else len(selected),
+        "total_blocks": len(blocks),
+    }
+    if reason is None:
+        return hits
+
+    # Complete the full search once, merging unsuppressed candidates in
+    # original block order, including across guided/unguided boundaries.
+    candidates = []
+    for i, block in enumerate(blocks):
+        candidates.extend(cached[i] if i in cached else scan(block))
     return suppress_validated_rsid_candidates(candidates, sample_rate=sample_rate)
 
 

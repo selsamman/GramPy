@@ -11,6 +11,7 @@ import tempfile
 
 from .api import DecodeConfig, decode_iq, decode_iq_products
 from .pipeline import write_manifest_atomic
+from .rsid import validate_rsid_guide
 from .sigmf import InputError
 
 
@@ -26,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-quality-manifest", type=Path)
     parser.add_argument("--start-sample", type=int)
     parser.add_argument("--stop-sample", type=int)
+    parser.add_argument(
+        "--rsid-guide", type=Path,
+        help="JSON array of all expected MFSK segment starts (mode and start_seconds from IQ zero)",
+    )
     parser.add_argument("--block-samples", type=int, default=262_144)
     parser.add_argument(
         "--mode", choices=("auto", "MFSK32", "MFSK64"), default="auto"
@@ -108,10 +113,16 @@ def main(argv: list[str] | None = None) -> int:
     output_paths = [path for path in (args.out_manifest, *product_paths) if path]
     if len({path.resolve() for path in output_paths}) != len(output_paths):
         parser.error("manifest output paths must be distinct")
+    if args.rsid_guide and args.rsid_guide.resolve() in {p.resolve() for p in output_paths}:
+        parser.error("the RSID guide and output paths must be distinct")
     if all(product_paths) and args.out_text_manifest.parent.resolve() != args.out_quality_manifest.parent.resolve():
         parser.error("compact manifests must share an output directory")
     try:
         config = DecodeConfig(
+            rsid_guide=(
+                validate_rsid_guide(json.loads(args.rsid_guide.read_text(encoding="utf-8-sig")))
+                if args.rsid_guide is not None else None
+            ),
             block_samples=args.block_samples,
             orientation=args.orientation,
             trace_level=args.trace_level,

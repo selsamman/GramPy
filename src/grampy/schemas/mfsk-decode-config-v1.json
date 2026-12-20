@@ -13,6 +13,17 @@
     "persistent_intermediates"
   ],
   "properties": {
+    "rsid_guide": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["mode", "start_seconds"],
+        "properties": {
+          "mode": {"enum": ["MFSK32", "MFSK64"]},
+          "start_seconds": {"type": "number", "minimum": 0}
+        }
+      }
+    },
     "memory_budget_mb": {"type": "integer", "minimum": 1},
     "cpu_budget_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
     "block_samples": {"type": "integer", "minimum": 1},

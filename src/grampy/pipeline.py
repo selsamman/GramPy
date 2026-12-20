@@ -19,6 +19,7 @@ import numpy as np
 
 from . import __version__ as DECODER_VERSION
 from .acquisition import acquire_modes
+from .rsid import GuidedSearch, validate_rsid_guide
 from .decode_budget import plan_decode, validate_budget
 from .stutter import EnergyMonitor, Recovery
 from .sigmf import SigmfRecording, inspect_samples
@@ -68,9 +69,12 @@ class DecodeConfig:
     am_carrier_track: list[dict[str, Any]] | None = None
     memory_budget_mb: int | None = None
     cpu_budget_percent: float | None = None
+    rsid_guide: list[dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         validate_budget(self.memory_budget_mb, self.cpu_budget_percent)
+        if self.rsid_guide is not None:
+            object.__setattr__(self, "rsid_guide", validate_rsid_guide(self.rsid_guide))
         track = validate_text_sideband_options(
             self.text_sideband_mode, self.am_carrier_hz, self.text_sideband_workers,
             allow_automatic=True, am_carrier_track=self.am_carrier_track,
@@ -132,6 +136,8 @@ class DecodeConfig:
             document["memory_budget_mb"] = self.memory_budget_mb
         if self.cpu_budget_percent is not None:
             document["cpu_budget_percent"] = self.cpu_budget_percent
+        if self.rsid_guide is not None:
+            document["rsid_guide"] = [dict(entry) for entry in self.rsid_guide]
         document.update(_text_sideband_kwargs(self))
         _validate_schema(document, "mfsk-decode-config-v1.json")
         return document
@@ -233,7 +239,8 @@ def run_reference_pipeline(
     carrier_estimation = None
     carrier_read_samples = 0
     stage_start = time.perf_counter()
-    acquisition = acquire_modes(recording)
+    guided = GuidedSearch(config.rsid_guide) if config.rsid_guide is not None else None
+    acquisition = acquire_modes(recording, guided=guided)
     finish_stage("acquisition_segmentation", stage_start)
     if config.text_sideband_mode != "single" and config.am_carrier_hz is None:
         stage_start = time.perf_counter()
@@ -652,6 +659,8 @@ def run_reference_pipeline(
         },
     }
     manifest["diagnostics"]["audio_stutter"] = recovery.report()
+    if guided is not None:
+        manifest["diagnostics"]["rsid_search"] = guided.report
     manifest["diagnostics"]["bytes_read"] += recovery.extra_samples * recording.bytes_per_sample
     manifest["diagnostics"]["repeated_input_sample_reads"] += recovery.extra_samples
     validate_manifest(manifest)

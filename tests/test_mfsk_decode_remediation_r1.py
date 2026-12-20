@@ -7,6 +7,7 @@ import unittest
 
 from grampy.acquisition import acquire_modes
 from grampy.pipeline import DecodeConfig, run_reference_pipeline
+from grampy.rsid import GuidedSearch
 from grampy.sigmf import SigmfRecording
 from tests.rsid_support import SAMPLE_RATE, synthetic_rsid_sigmf
 
@@ -148,6 +149,16 @@ class RemediationR1Test(unittest.TestCase):
                     [item["mode"] for item in result.mode_segments],
                     ["MFSK32", "MFSK64", "MFSK32"],
                 )
+                # The external reference contains detected word times. Use
+                # rounded times as approximate hints for these weak captures.
+                guide = GuidedSearch([
+                    {"mode": event["mode"],
+                     "start_seconds": round(event["strict_detector"]["capture_sec"])}
+                    for event in expected
+                ])
+                self.assertEqual(acquire_modes(recording, guided=guide), result)
+                self.assertEqual(guide.report["status"], "matched")
+                self.assertLess(guide.report["scanned_blocks"], guide.report["total_blocks"])
 
 
 if __name__ == "__main__":

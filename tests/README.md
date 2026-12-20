@@ -1,5 +1,12 @@
 # Tests
 
+`test_guided_rsid.py` checks production timing from generated WAV plans
+against the full detector and verifies fallback for incorrect guides on a
+cropped synthetic recording. These unit checks run without either sidecar.
+The received tier also compares guided and ordinary acquisition on the
+two weak captures in `test_mfsk_decode_remediation_r1.py`, using their
+existing external RSID references as timing hints.
+
 The unit tests in `test_decode_budget.py` cover CPU and memory targets,
 CLI diagnostics, exact tone reuse and windowed reads of both IQ formats.
 `test_sideband_stateful.py` checks checkpoint ownership and recovery.
