@@ -26,6 +26,23 @@ class PictureComponentEstimatorExperimentTests(unittest.TestCase):
     CENTER = 1_500.0
     BANDWIDTH = 937.5
 
+    def test_picture_filter_rejects_mirror_and_preserves_selected_phase(self):
+        for rate in (16000, 48000):
+            time = np.arange(4096) / rate
+            for bandwidth in (468.75, 937.5):
+                for center in (1500, -1500, rate / 2 - 600):
+                    for profile in ("response_matched", "current_wide"):
+                        with self.subTest(rate=rate, bandwidth=bandwidth,
+                                          center=center, profile=profile):
+                            wanted = np.exp(2j * np.pi * center * time)
+                            iq = (wanted + 2j * wanted.conj()).astype(np.complex64)
+                            isolated = _isolate_picture_channel(
+                                iq, rate, center, bandwidth, profile,
+                            )
+                            np.testing.assert_allclose(
+                                isolated[512:-512], wanted[512:-512], atol=0.002, rtol=0,
+                            )
+
     @classmethod
     def _samples(cls, frequencies: np.ndarray) -> np.ndarray:
         phase = 2.0 * np.pi * np.cumsum(frequencies) / cls.RATE

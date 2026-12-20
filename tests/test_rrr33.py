@@ -60,7 +60,13 @@ class ReceivedSidebands(unittest.TestCase):
             with Image.open(Path(output) / artifact["path"]) as image:
                 raster = np.array(image, dtype=float)
             self.assertEqual(raster.shape, (146, 275, 3))
-        return manifest, raster
+        if capture == KNOXVILLE:
+            reference = self.checked("regression-expectations/rrr33/Knoxville-FM.png")
+            with Image.open(reference) as image:
+                fm = np.array(image, dtype=float)
+            self.assertEqual(raster.shape, fm.shape)
+            self.assertLess(np.mean(np.abs(raster - fm)), 15.0)
+        return manifest
 
     def check_playlist(self, manifest):
         # Compare UTF-8 bytes including flags and row order, ignoring CRLF differences.
@@ -72,7 +78,7 @@ class ReceivedSidebands(unittest.TestCase):
 
     @data_test("received")
     def test_full_knoxville_preserves_playlist_after_late_signal_loss(self):
-        manifest, _ = self.replay(KNOXVILLE)
+        manifest = self.replay(KNOXVILLE)
         self.check_playlist(manifest)
         epochs = {epoch["id"]: epoch for epoch in manifest["text_epochs"]}
         recovered = [
@@ -87,12 +93,12 @@ class ReceivedSidebands(unittest.TestCase):
 
     @data_test("received")
     def test_knoxville_mfsk_interval(self):
-        manifest, _ = self.replay(KNOXVILLE, start_sample=554 * 16000, stop_sample=697 * 16000)
+        manifest = self.replay(KNOXVILLE, start_sample=554 * 16000, stop_sample=697 * 16000)
         self.check_playlist(manifest)
 
     @data_test("received")
     def test_hudson_valley_diversity(self):
-        manifest, _ = self.replay(HUDSON)
+        manifest = self.replay(HUDSON)
         octets = bytes(manifest["text_summary"]["octets"])
         # The weaker receiver has a flag error in the short replay.
         self.assertEqual(sum(row.rsplit(b" - ", 1)[1] in octets for row in self.rows), 15)

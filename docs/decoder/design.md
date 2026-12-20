@@ -36,6 +36,18 @@ same one-second grid for a quality proxy. The optional large diagnostic
 manifest is assembled only when requested. This second IQ pass is separate
 from MFSK demodulation and does not change decode decisions.
 
+The compact text receiver can restart after a picture or sustained signal
+loss. A loss resets local decoded bit indices while the tone observer's clock
+continues. Recovered events use the source intervals of the codeword and its
+recognition bit to place the event and any following picture on that clock.
+Diagnostic text epochs distinguish these restarts in the merged timeline.
+
+For picture components, the decoder shifts a low-pass FIR to the acquired
+modem frequency. Rejecting the mirrored band before measuring each component
+prevents interference in short windows. Whole-window and ranged decoding
+use the same complex taps and delay compensation. Small inline pictures
+retain their unfiltered path when the prologue shows no appreciable mirror.
+
 ## Design rationale
 
 This document and the accompanying contracts and validation records preserve

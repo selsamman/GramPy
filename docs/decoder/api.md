@@ -199,16 +199,19 @@ zero in Hz (zero is valid). This is a different frequency from `center_hz`, the 
 tone center. The setting requires both sidebands to be present in the captured
 bandwidth; ordinary audio or single-sideband IQ does not supply the missing
 received evidence. `"peak_contrast"` selects one side's tone row at each symbol
-and is available for comparison. An explicit `"single"` preserves the earlier
-decoder and serialized configuration.
+and is available for comparison. An explicit `"single"` selects the original
+text tone bank and its serialized configuration.
+
+Picture components use the acquired modem band. A complex filter rejects
+the mirrored AM band before frequency estimation in both MFSK32 and
+MFSK64. The text sideband setting can affect header recovery and picture
+timing. It does not select or combine picture sidebands.
 
 `text_sideband_workers=1` measures the two sides sequentially from the same
 input block; the default `2` measures them concurrently. Both use one combined stream
 through the existing text decoder. Parallel speedup depends on the host and
 block size and requires benchmarking. These options apply to MFSK32/MFSK64
-text, including automatic mode dispatch and post-picture text. RSID acquisition
-and picture sample estimation retain their existing algorithms, although
-changed text headers can change which pictures are discovered. Automatic
+text, including automatic mode dispatch and post-picture text. Automatic
 estimation uses bounded snapshots within the requested interval and searches
 within 200 Hz of IQ zero. It checks carrier identity against conjugate
 sideband modulation, follows supported slow frequency drift, and falls back
@@ -225,13 +228,13 @@ Automatic estimation does not recover two independent received sidebands
 from ordinary audio. Insufficient AM evidence automatically selects the
 single-sideband path; callers do not need to supply a carrier offset.
 
-The accepted two-worker soft-sum candidate with automatic carrier selection
+The December 9 two-worker soft-sum candidate with automatic carrier selection
 passed all 318 regular tests and all four broadcasts' numerical checks under the
 [unframed text scoring contract](text-scoring.md). Coverage improves in every
 recording and unmatched output decreases. Some picture identities change,
 including two additional heavily damaged WINB pictures recovered through better
 text headers. These downstream changes were reviewed and accepted with the text
-improvement; picture sample processing and STX/EOT admission are unchanged.
+improvement. That change kept picture processing and STX/EOT admission intact.
 No marker-recovery retry is required to
 obtain those text improvements. Automatic settings reproduce every raster from
 the fixed-offset soft-sum qualification. Text changes are mixed against those

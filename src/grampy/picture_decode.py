@@ -230,13 +230,21 @@ def decode_pictures(
         ),
         default=0,
     )
+    # Keep the qualified two-sided timing measurements independent of
+    # raster isolation. As in the range path, only a prefix is needed.
+    boundary_stop = max((
+        item["header_completed_at_input_sample"] - input_start + round(3 * sample_rate)
+        for item in descriptors
+    ), default=0)
     channel_samples = (
         _isolate_picture_channel(
-            samples, sample_rate, center_hz, bandwidth, profile=filter_profile
+            samples[:boundary_stop], sample_rate, center_hz, bandwidth,
+            profile=filter_profile, boundary=True,
         )
         if largest_picture > inline_component_limit
         else samples
     )
+    raster_samples = None
     for local_index, descriptor in enumerate(descriptors, 1):
         index = id_offset + local_index
         picture_id = f"picture-{index:04d}"
@@ -482,16 +490,25 @@ def decode_pictures(
             (
                 component_source.input_stop - input_start
                 if component_source is not None
-                else len(channel_samples)
+                else len(samples)
             ),
         )
         observed_count = sum(
             component_clock.interval(component)[1] <= observed_stop
             for component in range(component_count)
         )
+        raster_profile = filter_profile
+        if largest_picture <= inline_component_limit:
+            prologue = samples[max(0, prologue_local):max(0, raster_start)]
+            if not _has_picture_mirror(prologue, sample_rate, center_hz):
+                raster_profile = "none"
         if component_source is None:
+            if raster_profile != "none" and raster_samples is None:
+                raster_samples = _isolate_picture_channel(
+                    samples, sample_rate, center_hz, bandwidth, profile=raster_profile,
+                )
             frequencies, quality, component_intervals = _fractional_component_frequencies(
-                channel_samples,
+                samples if raster_profile == "none" else raster_samples,
                 observed_count,
                 sample_rate,
                 component_clock=component_clock,
@@ -526,10 +543,7 @@ def decode_pictures(
                     orientation=orientation,
                     component_estimator=component_estimator,
                     component_window=component_window,
-                    filter_profile=(
-                        filter_profile
-                        if largest_picture > inline_component_limit else "none"
-                    ),
+                    filter_profile=raster_profile,
                     width=descriptor["width"],
                     height=descriptor["height"],
                     color=descriptor["color"],
@@ -810,14 +824,36 @@ def decode_pictures(
     )
 
 
+def _has_picture_mirror(
+    prologue: np.ndarray, sample_rate: float, center_hz: float,
+) -> bool:
+    # Inline pictures historically bypassed filtering. Preserve exact fast
+    # transitions on analytic IQ. Check the constant prologue tone for an
+    # opposite band above one part in 256 in amplitude, excluding carrier/DC.
+    if len(prologue) < 4:
+        return False
+    spectrum = np.abs(np.fft.fft(prologue * np.hanning(len(prologue))))
+    hz = np.fft.fftfreq(len(prologue), 1 / sample_rate)
+    if center_hz < 0:
+        hz = -hz
+    low = abs(center_hz) / 4
+    primary = np.max(spectrum[hz > low], initial=0.0)
+    mirror = np.max(spectrum[hz < -low], initial=0.0)
+    return bool(mirror * 256 > primary)
+
+
 def _isolate_picture_channel(
     samples: np.ndarray,
     sample_rate: float,
     center_hz: float,
     bandwidth_hz: float,
     profile: str = "current_wide",
+    *,
+    boundary: bool = False,
 ) -> np.ndarray:
-    taps = _picture_filter_taps(sample_rate, center_hz, bandwidth_hz, profile)
+    taps = _picture_filter_taps(
+        sample_rate, center_hz, bandwidth_hz, profile, boundary=boundary,
+    )
     # A whole-window FFT convolution temporarily allocates several complex128
     # arrays and dominated the bounded picture working set.  The same FIR can
     # be applied causally in complex64 and shifted by its known linear-phase
@@ -836,6 +872,8 @@ def _picture_filter_taps(
     center_hz: float,
     bandwidth_hz: float,
     profile: str,
+    *,
+    boundary: bool = False,
 ) -> np.ndarray:
     if profile == "none":
         return np.asarray([1.0], dtype=np.float32)
@@ -847,11 +885,23 @@ def _picture_filter_taps(
         taps_count = 1025
     else:
         raise ValueError(f"unsupported picture filter profile: {profile}")
-    low = max(1.0, center_hz - bandwidth_hz / 2.0 - guard_hz)
+    low = max(1.0, abs(center_hz) - bandwidth_hz / 2.0 - guard_hz)
     high = min(
         sample_rate / 2.0 - 1.0,
-        center_hz + bandwidth_hz / 2.0 + guard_hz,
+        abs(center_hz) + bandwidth_hz / 2.0 + guard_hz,
     )
+    if not boundary:
+        # A real bandpass admits the AM mirror, which biases short component
+        # windows even if the estimator searches only positive frequencies.
+        # Center the modulation on the FIR delay to preserve sample phase.
+        prototype = signal.firwin(
+            taps_count, (high - low) / 2, fs=sample_rate, window=("kaiser", 7.0),
+        )
+        offsets = np.arange(taps_count) - taps_count // 2
+        carrier = np.copysign((high + low) / 2, center_hz)
+        return (prototype * np.exp(2j * np.pi * carrier * offsets / sample_rate)).astype(
+            np.complex64
+        )
     return signal.firwin(
         taps_count,
         [low, high],

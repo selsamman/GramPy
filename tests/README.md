@@ -223,7 +223,11 @@ Keep the long tail after MFSK. It triggers signal loss and reacquisition
 that would otherwise go untested. The Knoxville tests compare ordered
 playlist bytes with the short replay, including UTF-8 flags. The Hudson
 Valley test compares titles only. All three require automatic dual-sideband
-text and a complete picture.
+text and a complete picture. Both Knoxville rasters must have mean absolute
+RGB error below 15 levels on a 0–255 scale against a separate FM demodulation.
+The isolated replay measured about 6 levels and the corrupt replay over 76.
+The text and raster references are receiver comparisons. Independent
+transmitter truth is unavailable for this recording.
 
 Use the `20261220-rrr33` sidecar inventory or a later release retaining these
 entries. To reconstruct this addition from Radiogram history, start in

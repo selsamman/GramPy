@@ -42,6 +42,33 @@ def event(index: int, value: int, recognized: int = 0) -> dict:
 
 
 class PictureHeaderTests(unittest.TestCase):
+    def test_inline_picture_rejects_mirrored_am_tone(self) -> None:
+        rate = 48_000
+        center = 1500.0
+        recognized = 4800
+        start = recognized + round(0.965 * rate)
+        first = start + 352 * 6
+        frequencies = np.full(first + rate * 2, center)
+        frequencies[start:first] -= 937.5 / 2
+        frequencies[first:] += 937.5 / 4
+        upper = np.exp(2j * np.pi * np.cumsum(frequencies) / rate)
+        iq = (1 + upper + upper.conj()).astype(np.complex64)
+        header = b"Pic:32x1p4;"
+        events = [
+            event(i, value, recognized if i == len(header) - 1 else 0)
+            for i, value in enumerate(header)
+        ]
+        decoded = decode_pictures(
+            iq, input_start=0, sample_rate=rate, mode="MFSK64",
+            orientation="normal", center_hz=center, text_events=events,
+            component_estimator="bounded_correlation", component_window="full_hann",
+            filter_profile="response_matched",
+        )
+        values = np.asarray(decoded.artifacts[0]["values"], dtype=int)
+        self.assertEqual(len(values), 32)
+        # Measure the steady plateau beyond the filter's half-length.
+        np.testing.assert_allclose(values[22:], 192, atol=1)
+
     def test_accepts_all_wire_forms_and_rejects_invalid_values(self) -> None:
         payload = (
             b"Pic:1x4095; Pic:8x4C; Pic:2x3p2; Pic:4x5Cp4;"
