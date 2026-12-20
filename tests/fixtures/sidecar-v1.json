@@ -1,7 +1,7 @@
 {
   "schema": "grampy-sidecar-inventory.v1",
-  "version": "20261210-received-acquisition",
-  "source_revision": "8d9b9576e7e59737dd431598a4c1e0412e75705e",
+  "version": "20261220-rrr33",
+  "source_revision": "56c0af4ea714637146cb870f20c6cb2aac713c7f",
   "policy": "docs/operations/sidecar-maintenance.md",
   "required_directories": [
     "controlled-mfsk-v1",
@@ -3063,6 +3063,46 @@
       "sha256": "16754826242c292c0239eb7c377d80e336bb8a88d1ed4c22363780094c1fab18"
     },
     {
+      "path": "received-corpus/sources/wrmi-20261220T024506Z-5850000/capture.sigmf-data",
+      "bytes": 115200000,
+      "sha256": "f2ee30405911c69f440df72e8148acdbfe14a75d7032cd58738a14b8fb48c855",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/full/win.sigmf-data",
+      "purpose": "Knoxville 900 s, late modem recovery and embedded picture control"
+    },
+    {
+      "path": "received-corpus/sources/wrmi-20261220T024506Z-5850000/capture.sigmf-meta",
+      "bytes": 889,
+      "sha256": "1c1ac00f92468c7c79d9adce3ad4b8db2ed05228a6193cdcfa4ba2b3a06e440e",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/full/win.sigmf-meta",
+      "purpose": "Knoxville 900 s, late modem recovery and embedded picture control"
+    },
+    {
+      "path": "received-corpus/sources/wrmi-20261220T025420Z-5850000/capture.sigmf-data",
+      "bytes": 18304000,
+      "sha256": "b6e2ced023de6d9f2e1912bb3e7adcbd15050f0b8919edd4769e85f1202c76c1",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/mfsk/air.sigmf-data",
+      "purpose": "Hudson Valley 143 s, weaker sideband diversity control"
+    },
+    {
+      "path": "received-corpus/sources/wrmi-20261220T025420Z-5850000/capture.sigmf-meta",
+      "bytes": 1587,
+      "sha256": "ee33530e5e58a51f26c9512ffd0cbe4e35ba3d0726fdd3c00ae8d68cff31b0a4",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/mfsk/air.sigmf-meta",
+      "purpose": "Hudson Valley 143 s, weaker sideband diversity control"
+    },
+    {
       "path": "received-corpus/truth/winb-20260718T023007Z-9265000/expected-rsid-events.json",
       "bytes": 1343,
       "sha256": "11c1ef464d71a2e30396643fa3c5876bbb4b49828dc62c5d1019b5982b040851",
@@ -3111,6 +3151,26 @@
       "category": "broadcast-derived",
       "provenance": "Exact original received-test content assertions; externalized from test code",
       "purpose": "Unchanged held-out received assertions with committed identity binding"
+    },
+    {
+      "path": "regression-expectations/rrr33/Knoxville-FM.png",
+      "bytes": 85410,
+      "sha256": "85c5680370861c76254c3c9ccd66d98b8cd91a3409b02a6dc34a5d4f960c8505",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/Knoxville-FM.png",
+      "purpose": "Independently demodulated picture comparison, not transmitted pixels"
+    },
+    {
+      "path": "regression-expectations/rrr33/Knoxville.txt",
+      "bytes": 806,
+      "sha256": "d406a46a6283e6cbdeb245c6f961f5caaf8d3fbf9a25b9cf2abcb773d9702f25",
+      "group": "required",
+      "required": true,
+      "category": "broadcast-or-derived",
+      "provenance": "Radiogram RRR-33 WRMI 5850 kHz, 2026-12-20 UTC, samples/Knoxville.txt",
+      "purpose": "Short replay playlist compatibility reference, not broadcaster truth"
     }
   ]
 }

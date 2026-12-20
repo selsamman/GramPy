@@ -74,6 +74,16 @@ def adapt_stateful_text_events(
         nominal = int(round(event_clock.samples_per_symbol))
         wire_start = epoch + wire_start_symbol * nominal
         wire_stop = epoch + recognized_symbol * nominal
+        if "recognition_input_stop" in source:
+            # A recovered modem restarts its bit indices, but the observer
+            # and transition clock still count from the original IQ epoch.
+            span = source["source_input_interval"]
+            wire_start = span["start"]
+            wire_stop = max(span["stop"], source["recognition_input_stop"])
+            recognized_symbol = round(
+                (wire_stop - event_clock.epoch_input_sample)
+                / event_clock.tracked_samples_per_symbol
+            )
         octet = source.get("octet")
         provenance: dict[str, Any] = {
             "decoded_bit_interval": {
@@ -400,21 +410,49 @@ def decode_p11d_text_region(
                 "invalid_count": sum(event["octet"] is None for event in events),
             },
         },
-        text_epochs=[{
-            "id": "text-epoch-000001",
-            "mode": mode,
-            "interval": epoch_interval,
-            "start_evidence": "accepted_mode_segment_and_compact_track_plan",
-            "end_reset_cause": "caller_cut",
-            "retained_state": [
-                "frequency_track", "clock_track", "tone_observer",
-                "deinterleaver", "fec_survivors", "varicode", "header_scanner",
-            ],
-        }],
+        text_epochs=_compact_text_epochs(mode, input_start, input_stop, reset_events),
         decoded_bits=(),
         transition_clock=transition_clock,
         transition_clock_covariance=transition_clock_covariance,
     )
+
+
+def _compact_text_epochs(
+    mode: str, start: int, stop: int, resets: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Describe the committed receiver epochs after any picture rollbacks."""
+    epochs = []
+    number = 1
+    evidence = "accepted_mode_segment_and_compact_track_plan"
+    for reset in resets:
+        cause = reset["cause"]
+        if cause == "signal_recovered":
+            number += 1
+            start = reset["affected_interval"]["stop"]
+            evidence = cause
+            continue
+        if cause not in {"picture", "sustained_signal_loss", "caller_cut"}:
+            continue
+        end = stop if cause == "caller_cut" else reset["affected_interval"]["start"]
+        if start < end:
+            epochs.append({
+                "id": f"text-epoch-{number:06d}",
+                "mode": mode,
+                "interval": {"start": start, "stop": end},
+                "start_evidence": evidence,
+                "end_reset_cause": cause,
+                "retained_state": [
+                    "frequency_track", "clock_track", "tone_observer",
+                    "deinterleaver", "fec_survivors", "varicode", "header_scanner",
+                ],
+            })
+        if cause == "picture":
+            number += 1
+            start = reset["affected_interval"]["stop"]
+            evidence = "post_picture_reacquisition"
+        else:
+            start = stop
+    return epochs
 
 
 def _push_candidates_with_picture_rollbacks(
@@ -509,8 +547,9 @@ def _push_candidates_with_picture_rollbacks(
                 initial_state=None,
             )
             _append_candidate_result(candidate, tail)
+            final_epoch = candidate["public_epoch"] + candidate["receiver"].epoch - 1
             for event in reversed(candidate["raw_events"]):
-                if int(event["p11d_text_epoch"]) != int(candidate["public_epoch"]):
+                if event["p11d_text_epoch"] != final_epoch:
                     break
                 if event.get("octet") == 59:
                     event["p11d_transition_clock_evidence"] = transition_evidence
@@ -572,7 +611,7 @@ def _append_candidate_result(
     for source in result.text_events:
         event = copy.deepcopy(source)
         event["p11d_clock_track"] = clock
-        event["p11d_text_epoch"] = int(candidate["public_epoch"])
+        event["p11d_text_epoch"] = candidate["public_epoch"] + source["text_epoch"] - 1
         candidate["raw_events"].append(event)
     candidate["raw_headers"].extend(copy.deepcopy(result.picture_headers))
     candidate["reset_events"].extend(copy.deepcopy(result.reset_events))
@@ -619,7 +658,7 @@ def _restart_candidates_after_picture(
         candidate_frequency = coarse_frequency if name == "coarse" else frequency
         candidate_clock = coarse_clock if name == "coarse" else clock
         prior_receiver = candidate["receiver"]
-        candidate["public_epoch"] += 1
+        candidate["public_epoch"] += prior_receiver.epoch
         candidate["frequency_track"] = candidate_frequency
         candidate["clock_track"] = candidate_clock
         candidate["track_epochs"].append({
@@ -1587,6 +1626,11 @@ class StatefulBoundedTextReceiver:
                     "text_epoch": self._epoch,
                     "decision_available_at_input_sample": decision_stop,
                 }
+                if self._epoch > 1:
+                    # The parser's codeword span excludes the following
+                    # recognition bit. Include its contribution to wire time
+                    # separately, even when finishing the delayed FEC tail.
+                    event["recognition_input_stop"] = source_interval[1]
                 events.append(event)
                 accepted, _ = self._scanner.push([event])
                 for header in accepted:

@@ -11,6 +11,7 @@ import numpy as np
 from grampy import stateful_pipeline
 from grampy.mfsk_encode import iter_framed_text_tones
 from grampy.stateful_pipeline import P11DTextEvidencePass, decode_p11d_text_region
+from grampy.text_decode import StatefulToneObservation
 from grampy.tracking import ClockTrack, FrequencyTrack
 
 
@@ -44,6 +45,50 @@ def _iq_for_tones(
 
 
 class StatefulSidebandTests(unittest.TestCase):
+    def test_repeated_loss_keeps_wire_and_header_coordinates_on_observer_clock(self):
+        for mode, period in (("MFSK32", 256), ("MFSK64", 128)):
+            with self.subTest(mode=mode):
+                clock = ClockTrack(321.25, period, rate_error_ppm=91.0)
+                tones = list(iter_framed_text_tones(
+                    mode=mode, text_parts=(b"Return to the channel. " * 9,),
+                ))
+                burst = tones + [None] * 15
+                observations = [
+                    StatefulToneObservation(
+                        i, clock.interval(i),
+                        tuple(15.0 if j == tone else 0.0 for j in range(16)),
+                        15.0, 0.0, tone is None,
+                    )
+                    for i, tone in enumerate(burst * 2 + tones)
+                ]
+                receiver = stateful_pipeline.StatefulBoundedTextReceiver(
+                    mode=mode, orientation="normal",
+                )
+                # Restore within the first loss and within the recovered burst.
+                cuts = (0, len(burst) - 1, len(burst) + 32, len(observations))
+                raw = []
+                for start, stop in zip(cuts, cuts[1:]):
+                    raw.extend(receiver.push(observations[start:stop]).text_events)
+                    receiver = receiver.restore(receiver.checkpoint())
+                raw.extend(receiver.finish_epoch().text_events)
+                for epoch in (2, 3):
+                    offset = (epoch - 1) * len(burst)
+                    events = stateful_pipeline.adapt_stateful_text_events(
+                        [event for event in raw if event["text_epoch"] == epoch],
+                        mode_segment_id="test", clock_track=clock,
+                    )
+                    self.assertTrue(events)
+                    for event in events:
+                        self.assertGreaterEqual(
+                            event["wire_interval"]["start"], clock.interval(offset)[0],
+                        )
+                        # Two decoded bits per symbol. The next bit recognizes
+                        # the word, and only the odd lane has zero delay.
+                        stop_bit = event["provenance"]["decoded_bit_interval"]["stop"]
+                        symbol = offset + (stop_bit + 1) // 2
+                        self.assertEqual(event["provenance"]["recognized_symbol"], symbol)
+                        self.assertEqual(event["wire_interval"]["stop"], clock.interval(symbol)[0])
+
     def setUp(self) -> None:
         self.frequency_track = FrequencyTrack.fixed(center_hz=CENTER)
         self.clock_track = _clock()

@@ -214,3 +214,23 @@ December 10 Kiwi intro and extended RSID and the October 22 WINB closing RSID.
 Their reviewed expectations and immutable source identities are in the received
 sidecar. The same module uses independently generated quiet, MFSK32 and MFSK64
 payloads to check when a damaged extended identifier can trigger a switch.
+
+### RRR-33 sideband checks
+
+The received tier runs `test_rrr33.py` on all 900 s of the Knoxville
+recording, its 143 s MFSK interval and the weaker Hudson Valley excerpt.
+Keep the long tail after MFSK. It triggers signal loss and reacquisition
+that would otherwise go untested. The Knoxville tests compare ordered
+playlist bytes with the short replay, including UTF-8 flags. The Hudson
+Valley test compares titles only. All three require automatic dual-sideband
+text and a complete picture.
+
+Use the `20261220-rrr33` sidecar inventory or a later release retaining these
+entries. To reconstruct this addition from Radiogram history, start in
+`experiments/rrr33-20261220/samples` and verify the supplied checksums.
+Copy each SigMF pair unchanged to `received-corpus/sources/<id>/capture.sigmf-*`.
+Use `full/win` for `wrmi-20261220T024506Z-5850000` and `mfsk/air` for
+`wrmi-20261220T025420Z-5850000`. The Knoxville excerpt is seconds [554, 697)
+of the full capture. Copy `Knoxville.txt` and `Knoxville-FM.png` unchanged
+to `regression-expectations/rrr33/`. Verify the installed files with
+`tools/verify-sidecar`. Publication of an updated bundle is a maintainer step.
